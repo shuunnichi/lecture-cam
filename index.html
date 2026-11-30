@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>板書レコーダー</title>
+<style>
+:root{--bg:#0d0f10;--card:#17191b;--line:#2a2d30;--ink:#e8e6e1;--sub:#9a9891;--acc:#3fb37f;--rec:#e5484d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Hiragino Sans",sans-serif;
+  padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px,env(safe-area-inset-left))}
+h1{font-size:22px;font-weight:600;margin:16px 0 4px}
+p.note{color:var(--sub);font-size:13px;margin:0 0 12px}
+.view{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9}
+video{width:100%;height:100%;object-fit:contain;display:block}
+.view .hud{position:absolute;left:8px;top:8px;font-size:13px;background:#000a;padding:2px 8px;border-radius:6px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.stat{background:var(--card);border-radius:8px;padding:8px 10px}
+.stat b{display:block;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--sub)}
+button{font:inherit;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px;width:100%}
+button.main{background:var(--acc);border-color:var(--acc);color:#04140d;font-weight:600;font-size:18px}
+button.stop{background:var(--rec);border-color:var(--rec);color:#fff}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;margin:8px 0}
+details{background:var(--card);border-radius:10px;padding:10px 12px;margin:12px 0}
+summary{cursor:pointer;font-weight:600}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+label:first-of-type{border-top:0}
+input[type=number]{font:inherit;font-size:16px;width:90px;background:#000;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+.log{font-size:12px;color:var(--sub);max-height:140px;overflow:auto;white-space:pre-wrap}
+.sess{border-top:1px solid var(--line);padding:10px 0}
+.sess:first-child{border-top:0}
+.sess h3{font-size:15px;margin:0 0 6px;font-weight:600}
+.thumbs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.thumbs img{height:64px;border-radius:4px;flex:none}
+.files a{display:block;font-size:13px;color:#7cc4ff;padding:2px 0}
+#dim{position:fixed;inset:0;background:#000;display:none;z-index:9;color:#333;align-items:center;justify-content:center;text-align:center;font-size:14px}
+#dim.on{display:flex}
+.warn{color:#ffb4a8;font-size:13px}
+</style>
+</head>
+<body>
+<h1>板書レコーダー</h1>
+<p class="note">音声を録音しながら、黒板が消される直前の画像だけを保存します。録画はしません。</p>
+
+<div class="view"><video id="v" playsinline muted></video><div class="hud" id="hud">停止中</div></div>
+
+<div class="stats">
+  <div class="stat"><b id="sTime">0:00</b><span>経過</span></div>
+  <div class="stat"><b id="sImg">0</b><span>保存した板書</span></div>
+  <div class="stat"><b id="sSize">0 MB</b><span>使用容量</span></div>
+</div>
+
+<div class="row">
+  <button class="main" id="bStart">録音・撮影を開始</button>
+</div>
+<div class="row">
+  <button id="bDim" disabled>画面を暗くする</button>
+  <button id="bSnap" disabled>今の板書を保存</button>
+</div>
+<p class="warn" id="warn"></p>
+
+<details>
+  <summary>設定</summary>
+  <label>判定の間隔（秒）<input type="number" id="cInt" value="3" min="1" max="30"></label>
+  <label>先生を消すための枚数<input type="number" id="cBuf" value="9" min="3" max="25"></label>
+  <label>消去とみなす割合（%）<input type="number" id="cErase" value="30" min="5" max="90"></label>
+  <label>強制保存の間隔（分）<input type="number" id="cForce" value="10" min="1" max="60"></label>
+  <label>画像の長辺（px）<input type="number" id="cSide" value="1600" min="640" max="3840"></label>
+  <label>音声ビットレート（kbps）<input type="number" id="cKbps" value="32" min="16" max="128"></label>
+</details>
+
+<details open>
+  <summary>保存した授業</summary>
+  <div id="sessions"><p class="note">まだありません。</p></div>
+</details>
+
+<details>
+  <summary>ログ</summary>
+  <div class="log" id="log"></div>
+</details>
+
+<div id="dim">録音・撮影中<br>タップで戻る<br><br><span id="dimTime"></span></div>
+
+<script>
+{
+/* ========== 板書検出（純粋な配列処理。DOMに依存しない） ========== */
+const SW = 160;              // 判定用の縮小幅
+
+function median(buf, n) {
+  const k = buf.length, out = new Uint8Array(n), tmp = new Uint8Array(k), mid = k >> 1;
+  for (let p = 0; p < n; p++) {
+    for (let i = 0; i < k; i++) {
+      const x = buf[i][p]; let j = i - 1;
+      while (j >= 0 && tmp[j] > x) { tmp[j + 1] = tmp[j]; j--; }
+      tmp[j + 1] = x;
+    }
+    out[p] = tmp[mid];
+  }
+  return out;
+}
+
+// 局所コントラストで「文字のある画素」を求める（露出の変化に強い）
+function inkMap(g, w, h, r = 3, T = 14) {
+  const W1 = w + 1, I = new Uint32Array(W1 * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let s = 0;
+    for (let x = 0; x < w; x++) { s += g[y * w + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + s; }
+  }
+  const m = new Uint8Array(w * h); let c = 0;
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const sum = I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0];
+      const mean = sum / ((y1 - y0) * (x1 - x0));
+      if (Math.abs(g[y * w + x] - mean) > T) { m[y * w + x] = 1; c++; }
+    }
+  }
+  m.count = c;
+  return m;
+}
+
+function compareInk(a, b) {      // a: 以前, b: 現在
+  let removed = 0, added = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] && !b[i]) removed++; else if (!a[i] && b[i]) added++;
+  }
+  const base = Math.max(a.count, a.length * 0.01);
+  return { removed: removed / Math.max(a.count, 1), diff: (removed + added) / base };
+}
+
+function occlusion(g, med) {     // 先生などの動くものが占める割合
+  let c = 0;
+  for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - med[i]) > 30) c++;
+  return c / g.length;
+}
+
+class BoardDetector {
+  constructor(cfg) { this.cfg = cfg; this.buf = []; this.cur = null; this.prevInk = null; this.wait = 0; this.lastCommitT = 0; this.lastCommitted = null; }
+  // 戻り値: {capture:bool, commit:bool, reason}
+  step(g, w, h, t) {
+    const cfg = this.cfg, act = { capture: false, commit: false, reason: '' };
+    this.buf.push(g); if (this.buf.length > cfg.buf) this.buf.shift();
+    if (this.buf.length < Math.min(cfg.buf, 3)) return act;
+    const med = median(this.buf, g.length), ink = inkMap(med, w, h), occ = occlusion(g, med);
+    const stable = this.prevInk ? compareInk(this.prevInk, ink).diff < 0.06 : false;
+    this.prevInk = ink; this.lastOcc = occ;
+    const cleanT = 0.05 * (1 + this.wait / 3);
+
+    if (!this.cur) {
+      if (stable && ink.count > 0) {
+        this.wait++;
+        if (occ < cleanT) { this.cur = { ink, occ, t }; this.wait = 0; act.capture = true; act.reason = '初回'; }
+      }
+      return act;
+    }
+    const c = compareInk(this.cur.ink, ink);
+    if (c.diff > 0.15 && stable) {
+      if (c.removed > cfg.erase) {
+        act.commit = true; act.reason = `消去を検出（${Math.round(c.removed * 100)}%消えた）`;
+        this.cur = null; this.wait = 0;
+        return act;
+      }
+      if (c.removed < 0.1) {               // 書き足し → 現在の板書を更新
+        this.wait++;
+        if (occ < cleanT) { this.cur = { ink, occ, t }; this.wait = 0; act.capture = true; act.reason = '書き足し'; }
+      }
+      return act;                          // 判定があいまいなときは更新しない（消している途中かもしれない）
+    }
+    // 変化なし：先生が映っていない良い瞬間があれば撮り直す
+    if (stable && occ < 0.03 && occ < this.cur.occ * 0.5 && t - this.cur.t > 30) {
+      this.cur = { ink, occ, t }; act.capture = true; act.reason = '撮り直し';
+    }
+    if (t - this.lastCommitT > cfg.force * 60 && this.cur.t > this.lastCommitT) {
+      act.commit = true; act.keep = true; act.reason = '定期保存';
+    }
+    return act;
+  }
+}
+/* ========== 検出ここまで ========== */
+
+if (typeof document === 'undefined') { globalThis.BoardDetector = BoardDetector; globalThis.inkMap = inkMap; }
+else main();
+
+function main() {
+const $ = id => document.getElementById(id);
+const v = $('v'), logEl = $('log');
+const log = s => { const d = new Date(); logEl.textContent = `${d.toTimeString().slice(0, 8)} ${s}\n` + logEl.textContent; };
+
+/* ---- IndexedDB ---- */
+let db;
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('lecture-cam', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('sessions', { keyPath: 'id' });
+      d.createObjectStore('files', { autoIncrement: true }).createIndex('sid', 'sid');
+    };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+const tx = (s, m = 'readonly') => db.transaction(s, m).objectStore(s);
+const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const putFile = f => req(tx('files', 'readwrite').add(f));
+const filesOf = sid => req(tx('files').index('sid').getAll(sid));
+
+/* ---- 状態 ---- */
+let stream, rec, timer, wake, sess, det, startMs, bytes = 0, imgCount = 0, chunkNo = 0;
+let pendingJpeg = null;            // 現在の板書のJPEG（まだ保存していない）
+const small = document.createElement('canvas'), big = document.createElement('canvas');
+const sctx = small.getContext('2d', { willReadFrequently: true }), bctx = big.getContext('2d');
+
+const fmt = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const tag = s => { s = Math.floor(s); return `${String(Math.floor(s / 3600)).padStart(2, '0')}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}m${String(s % 60).padStart(2, '0')}s`; };
+const cfg = () => ({ int: +$('cInt').value, buf: +$('cBuf').value, erase: $('cErase').value / 100, force: +$('cForce').value, side: +$('cSide').value, kbps: +$('cKbps').value });
+
+function grabSmall() {
+  const w = SW, h = Math.round(SW * v.videoHeight / v.videoWidth);
+  small.width = w; small.height = h;
+  sctx.drawImage(v, 0, 0, w, h);
+  const d = sctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  return { g, w, h };
+}
+function grabJpeg(side) {
+  const s = Math.min(1, side / Math.max(v.videoWidth, v.videoHeight));
+  big.width = Math.round(v.videoWidth * s); big.height = Math.round(v.videoHeight * s);
+  bctx.drawImage(v, 0, 0, big.width, big.height);
+  return new Promise(r => big.toBlob(r, 'image/jpeg', 0.7));
+}
+async function commit(blob, t, why) {
+  if (!blob) return;
+  const name = `board_${tag(t)}.jpg`;
+  await putFile({ sid: sess.id, name, type: 'image/jpeg', blob });
+  bytes += blob.size; imgCount++; updateStats();
+  log(`保存: ${name}（${why}, ${Math.round(blob.size / 1024)}KB）`);
+}
+
+async function tick() {
+  if (!v.videoWidth) return;
+  const t = (Date.now() - startMs) / 1000, { g, w, h } = grabSmall();
+  const a = det.step(g, w, h, t);
+  if (a.commit) { const b = pendingJpeg; if (!a.keep) pendingJpeg = null; det.lastCommitT = t; await commit(b?.blob, b?.t ?? t, a.reason); }
+  if (a.capture) { const blob = await grabJpeg(cfg().side); pendingJpeg = { blob, t }; log(`板書を更新（${a.reason}）`); }
+  $('hud').textContent = `録音中・先生の映り込み ${Math.round((det.lastOcc || 0) * 100)}%`;
+}
+
+function updateStats() {
+  const t = startMs ? (Date.now() - startMs) / 1000 : 0;
+  $('sTime').textContent = fmt(t); $('dimTime').textContent = fmt(t);
+  $('sImg').textContent = imgCount; $('sSize').textContent = (bytes / 1048576).toFixed(1) + ' MB';
+}
+
+async function lockScreen() {
+  try { wake = await navigator.wakeLock.request('screen'); }
+  catch (e) { $('warn').textContent = '画面のスリープを止められませんでした。設定の「自動ロック」を「なし」にしてください。'; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!sess) return;
+  if (document.visibilityState === 'visible') { lockScreen(); if (stream && stream.getTracks().some(t => t.readyState === 'ended')) $('warn').textContent = 'カメラかマイクが止まっていました。いったん停止して、開始し直してください。'; }
+  else log('アプリが裏に回りました（録音・撮影が止まる可能性があります）');
+});
+
+async function start() {
+  const c = cfg();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 5, max: 10 } },
+      audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true }
+    });
+  } catch (e) { $('warn').textContent = 'カメラ・マイクを使えません: ' + e.message; return; }
+  v.srcObject = stream; await v.play();
+  try { await navigator.storage?.persist?.(); } catch (e) {}
+
+  const d = new Date(), id = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  sess = { id, start: d.toISOString() };
+  await req(tx('sessions', 'readwrite').put(sess));
+  bytes = 0; imgCount = 0; chunkNo = 0; pendingJpeg = null;
+  det = new BoardDetector(c); startMs = Date.now();
+
+  const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+  const ext = mime.startsWith('audio/mp4') ? 'm4a' : 'webm';
+  rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()), { mimeType: mime, audioBitsPerSecond: c.kbps * 1000 });
+  rec.ondataavailable = async e => {
+    if (!e.data.size) return;
+    await putFile({ sid: sess.id, name: `audio.${ext}`, part: chunkNo++, type: mime.split(';')[0], blob: e.data });
+    bytes += e.data.size; updateStats();
+  };
+  rec.start(10000);              // 10秒ごとに保存（途中で落ちても消えない）
+
+  timer = setInterval(tick, c.int * 1000);
+  setInterval(updateStats, 1000);
+  await lockScreen();
+  $('bStart').textContent = '停止して保存'; $('bStart').className = 'stop';
+  $('bDim').disabled = $('bSnap').disabled = false; $('warn').textContent = '';
+  log(`開始（音声: ${mime}, ${c.kbps}kbps / 間隔 ${c.int}秒）`);
+}
+
+async function stop() {
+  clearInterval(timer);
+  const t = (Date.now() - startMs) / 1000;
+  if (pendingJpeg) await commit(pendingJpeg.blob, pendingJpeg.t, '終了時');
+  else if (v.videoWidth) await commit(await grabJpeg(cfg().side), t, '終了時');
+  await new Promise(r => { rec.onstop = () => setTimeout(r, 500); rec.stop(); });
+  stream.getTracks().forEach(t => t.stop());
+  try { await wake?.release(); } catch (e) {}
+  log('停止しました'); sess = null; startMs = 0;
+  $('bStart').textContent = '録音・撮影を開始'; $('bStart').className = 'main';
+  $('bDim').disabled = $('bSnap').disabled = true; $('hud').textContent = '停止中';
+  renderSessions();
+}
+
+$('bStart').onclick = () => (sess ? stop() : start());
+$('bSnap').onclick = async () => { const t = (Date.now() - startMs) / 1000; await commit(await grabJpeg(cfg().side), t, '手動'); };
+$('bDim').onclick = () => $('dim').classList.add('on');
+$('dim').onclick = () => $('dim').classList.remove('on');
+
+/* ---- 保存した授業の一覧と書き出し ---- */
+async function bundle(sid) {
+  const rows = await filesOf(sid), audio = rows.filter(r => r.part !== undefined).sort((a, b) => a.part - b.part);
+  const out = rows.filter(r => r.part === undefined).map(r => new File([r.blob], `${sid}_${r.name}`, { type: r.type }));
+  if (audio.length) out.unshift(new File(audio.map(r => r.blob), `${sid}_${audio[0].name}`, { type: audio[0].type }));
+  return out;
+}
+async function renderSessions() {
+  const list = (await req(tx('sessions').getAll())).sort((a, b) => b.id.localeCompare(a.id)), box = $('sessions');
+  if (!list.length) { box.innerHTML = '<p class="note">まだありません。</p>'; return; }
+  box.textContent = '';
+  for (const s of list) {
+    const files = await bundle(s.id), size = files.reduce((a, f) => a + f.size, 0);
+    const el = document.createElement('div'); el.className = 'sess';
+    const h = document.createElement('h3'); h.textContent = `${s.id.replace('_', ' ')}（${files.length}ファイル・${(size / 1048576).toFixed(1)}MB）`;
+    const th = document.createElement('div'); th.className = 'thumbs';
+    const fl = document.createElement('div'); fl.className = 'files';
+    for (const f of files) {
+      const u = URL.createObjectURL(f);
+      if (f.type === 'image/jpeg') { const i = new Image(); i.src = u; th.append(i); }
+      const a = document.createElement('a'); a.href = u; a.download = f.name; a.textContent = f.name; fl.append(a);
+    }
+    const row = document.createElement('div'); row.className = 'row';
+    const bs = document.createElement('button'); bs.textContent = 'まとめて共有・保存';
+    bs.onclick = async () => {       // filesは事前に用意済み（iOSはタップ直後でないと共有できない）
+      try { await navigator.share({ files }); } catch (e) { if (e.name !== 'AbortError') $('warn').textContent = '共有できませんでした。下のリンクから1つずつ保存してください。'; }
+    };
+    const bd = document.createElement('button'); bd.textContent = '削除';
+    bd.onclick = async () => {
+      if (bd.dataset.sure !== '1') { bd.dataset.sure = '1'; bd.textContent = 'もう一度押すと削除'; return; }
+      const keys = await req(tx('files').index('sid').getAllKeys(s.id)), st = tx('files', 'readwrite');
+      keys.forEach(k => st.delete(k)); await req(tx('sessions', 'readwrite').delete(s.id)); renderSessions();
+    };
+    row.append(bs, bd); el.append(h, th, row, fl); box.append(el);
+  }
+}
+
+openDB().then(d => { db = d; renderSessions(); }).catch(e => $('warn').textContent = '保存領域を開けません: ' + e.message);
+if (!navigator.mediaDevices?.getUserMedia) $('warn').textContent = 'このページはhttpsで開く必要があります。';
+}
+}
+</script>
+</body>
+</html>

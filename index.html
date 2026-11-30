@@ -39,9 +39,31 @@ input[type=number]{font:inherit;font-size:16px;width:90px;background:#000;color:
 #dim{position:fixed;inset:0;background:#000;display:none;z-index:9;color:#333;align-items:center;justify-content:center;text-align:center;font-size:14px}
 #dim.on{display:flex}
 .warn{color:#ffb4a8;font-size:13px}
+main{max-width:640px;margin:0 auto}
+input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px}
+.toplink{float:right;margin-top:20px;font-size:13px;color:#7cc4ff}
+/* PCの見守り画面 */
+#watch{max-width:1240px}
+.wgrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-top:12px}
+@media(max-width:800px){.wgrid{grid-template-columns:minmax(0,1fr)}}
+.shot{background:#000;border-radius:10px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--sub);font-size:14px}
+.shot img{width:100%;height:100%;object-fit:contain}
+.cap{font-size:13px;color:var(--sub);margin:6px 0 0}
+.state{font-size:28px;font-weight:600;margin:0}
+.state.ok{color:var(--acc)}.state.bad{color:var(--rec)}.state.idle{color:var(--sub)}
+.age{font-size:13px;color:var(--sub);margin:2px 0 12px}
+.stats.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.strip{display:flex;gap:6px;overflow-x:auto;margin-top:10px}
+.strip img{height:70px;border-radius:4px;flex:none;cursor:pointer}
+.pair{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.pair svg{background:#fff;padding:6px;border-radius:6px;width:150px;height:150px}
+.code{font-size:22px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 </head>
 <body>
+<main id="rec">
+<a class="toplink" href="#watch">PCで見る画面 →</a>
 <h1>板書レコーダー</h1>
 <p class="note">音声を録音しながら、黒板が消される直前の画像だけを保存します。録画はしません。</p>
 
@@ -72,6 +94,14 @@ input[type=number]{font:inherit;font-size:16px;width:90px;background:#000;color:
   <label>音声ビットレート（kbps）<input type="number" id="cKbps" value="32" min="16" max="128"></label>
 </details>
 
+<details>
+  <summary>PCで状態を見る</summary>
+  <p class="note" id="pairState">未接続です。</p>
+  <p class="note">PCで <b>shuunnichi.github.io/lecture-cam/#watch</b> を開き、表示されたQRコードをこのスマホのカメラで読み取ってください。読み取ると別のブラウザが開く場合は、PCに出ているコードを下に入力してください。</p>
+  <div class="row"><input type="text" id="pairCode" placeholder="PCに表示されたコード" autocomplete="off" autocapitalize="off"></div>
+  <div class="row"><button id="bPair">このコードで接続</button><button id="bUnpair">接続を解除</button></div>
+</details>
+
 <details open>
   <summary>保存した授業</summary>
   <div id="sessions"><p class="note">まだありません。</p></div>
@@ -83,6 +113,37 @@ input[type=number]{font:inherit;font-size:16px;width:90px;background:#000;color:
 </details>
 
 <div id="dim">録音・撮影中<br>タップで戻る<br><br><span id="dimTime"></span></div>
+</main>
+
+<main id="watch" hidden>
+<a class="toplink" href="#">スマホ用の画面へ</a>
+<h1>板書レコーダー（PCで見る）</h1>
+<div class="wgrid">
+  <section>
+    <div class="shot" id="wShot">まだ画像が届いていません</div>
+    <p class="cap" id="wCap"></p>
+    <div class="strip" id="wStrip"></div>
+  </section>
+  <section>
+    <p class="state idle" id="wState">スマホを待っています</p>
+    <p class="age" id="wAge">スマホからの連絡はまだありません</p>
+    <div class="stats two">
+      <div class="stat"><b id="wTime">-</b><span>経過</span></div>
+      <div class="stat"><b id="wImg">-</b><span>保存した板書</span></div>
+      <div class="stat"><b id="wOcc">-</b><span>先生の映り込み</span></div>
+      <div class="stat"><b id="wSize">-</b><span>使用容量</span></div>
+    </div>
+    <div class="row"><button id="wPeek">今の映像を確認</button><button id="wSnap">今の板書を保存</button></div>
+    <div class="row"><button id="wStop">スマホの記録を停止</button></div>
+    <p class="note" id="wNote">ボタンの指示は、スマホが次に連絡してきたとき（最大20秒後）に実行されます。</p>
+    <details><summary>出来事</summary><div class="log" id="wLog"></div></details>
+    <details id="wPairBox"><summary>スマホと接続する</summary>
+      <div class="pair"><div id="wQR"></div><div><p class="note">スマホのカメラでQRコードを読み取るか、スマホの「PCで状態を見る」にこのコードを入力してください。</p><div class="code" id="wCode"></div></div></div>
+      <div class="row"><button id="wNew">新しいコードを作る</button></div>
+    </details>
+  </section>
+</div>
+</main>
 
 <script>
 {
@@ -182,8 +243,122 @@ class BoardDetector {
 }
 /* ========== 検出ここまで ========== */
 
-if (typeof document === 'undefined') { globalThis.BoardDetector = BoardDetector; globalThis.inkMap = inkMap; }
-else main();
+
+/* ========== スマホとPCの連絡（ntfy.sh経由・AES-GCMで暗号化） ========== */
+const NTFY = 'https://ntfy.sh';
+const LS = {
+  get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
+  del: k => { try { localStorage.removeItem(k); } catch (e) {} }
+};
+function newSecret() {
+  const a = '23456789abcdefghjkmnpqrstuvwxyz', r = crypto.getRandomValues(new Uint8Array(12));
+  return [...r].map(x => a[x % a.length]).join('');
+}
+const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function makeLink(secret) {
+  const te = new TextEncoder(), td = new TextDecoder();
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(secret)));
+  const topic = 'lc' + [...h.slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const key = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', te.encode(secret + ':key')), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const enc = async u => { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, u)), o = new Uint8Array(12 + ct.length); o.set(iv); o.set(ct, 12); return o; };
+  const dec = async buf => { const u = new Uint8Array(buf); return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12))); };
+  const pack = async obj => b64(await enc(te.encode(JSON.stringify(obj))));
+  return {
+    topic,
+    async send(obj) { const r = await fetch(`${NTFY}/${topic}`, { method: 'POST', body: await pack(obj) }); if (!r.ok) throw new Error('HTTP ' + r.status); },
+    async sendFile(obj, blob) {
+      const body = await enc(new Uint8Array(await blob.arrayBuffer()));
+      const r = await fetch(`${NTFY}/${topic}`, { method: 'PUT', body, headers: { Filename: 'img.bin', Message: await pack(obj) } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+    },
+    async open(m) {             // 届いたメッセージを復号（他人のものなどは例外になる）
+      const obj = JSON.parse(td.decode(await dec(unb64(m.message))));
+      let blob = null;
+      if (m.attachment?.url) { const r = await fetch(m.attachment.url); blob = new Blob([await dec(await r.arrayBuffer())], { type: 'image/jpeg' }); }
+      return { obj, blob };
+    },
+    async poll(since) {
+      const r = await fetch(`${NTFY}/${topic}/json?poll=1&since=${since}`);
+      return (await r.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === 'message');
+    },
+    listen(onMsg) { const es = new EventSource(`${NTFY}/${topic}/sse?since=2h`); es.onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'message') onMsg(m); }; return es; }
+  };
+}
+async function thumb(src, side = 560) {     // src: video要素 か 画像Blob
+  const bmp = src instanceof Blob ? await createImageBitmap(src) : src;
+  const w0 = bmp.videoWidth || bmp.width, h0 = bmp.videoHeight || bmp.height, s = Math.min(1, side / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.55));
+}
+
+function route() {
+  const isWatch = location.hash === '#watch';
+  document.getElementById('rec').hidden = isWatch;
+  document.getElementById('watch').hidden = !isWatch;
+  window.addEventListener('hashchange', () => location.reload());
+  if (isWatch) watch(); else main();
+}
+
+/* ========== PCの見守り画面 ========== */
+async function watch() {
+  const $ = id => document.getElementById(id);
+  let secret = LS.get('lc-secret');
+  if (!secret) { secret = newSecret(); LS.set('lc-secret', secret); }
+  const url = `${location.origin}${location.pathname}#pair=${secret}`;
+  $('wCode').textContent = secret.replace(/(.{4})/g, '$1 ').trim();
+  try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('wQR').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
+  catch (e) { $('wQR').textContent = 'QRコードを表示できませんでした。コードを入力してください。'; }
+  $('wNew').onclick = () => { LS.set('lc-secret', newSecret()); location.reload(); };
+
+  const link = await makeLink(secret), log = s => { $('wLog').textContent = s + '\n' + $('wLog').textContent; };
+  let last = null, lastAt = 0, seenPhone = false;
+  const fmtT = s => { s = Math.floor(s); return `${Math.floor(s / 60)}分${String(s % 60).padStart(2, '0')}秒`; };
+  const clock = ms => new Date(ms).toTimeString().slice(0, 5);
+  function show(blob, caption) {
+    const u = URL.createObjectURL(blob), img = new Image(); img.src = u; img.alt = caption;
+    $('wShot').textContent = ''; $('wShot').append(img); $('wCap').textContent = caption;
+    return u;
+  }
+  function render() {
+    if (!last) return;
+    const age = (Date.now() - lastAt) / 1000;
+    $('wTime').textContent = fmtT(last.t + (last.state === 'rec' ? age : 0));
+    $('wImg').textContent = last.img + '枚'; $('wOcc').textContent = Math.round(last.occ * 100) + '%'; $('wSize').textContent = last.mb.toFixed(1) + ' MB';
+    const st = $('wState');
+    if (last.state === 'stopped') { st.textContent = '停止しています'; st.className = 'state idle'; }
+    else if (age > 70) { st.textContent = 'スマホからの連絡が途切れています'; st.className = 'state bad'; }
+    else { st.textContent = '記録中'; st.className = 'state ok'; }
+    $('wAge').textContent = `最後の連絡: ${Math.round(age)}秒前（${clock(lastAt)}）` + (last.state === 'rec' && age > 70 ? '　画面ロックや、ほかのアプリへの切り替えで止まった可能性があります' : '') + (last.warn ? '　' + last.warn : '');
+  }
+  setInterval(render, 1000);
+  link.listen(async m => {
+    let d; try { d = await link.open(m); } catch (e) { return; }
+    const { obj, blob } = d;
+    if (obj.from !== 'phone') return;
+    if (!seenPhone) { seenPhone = true; $('wPairBox').open = false; }
+    lastAt = m.time * 1000;
+    if (obj.kind === 'status') { last = obj; if (obj.note) log(`${clock(lastAt)} ${obj.note}`); }
+    if (blob) {
+      const cap = obj.kind === 'board' ? `保存した板書 ${obj.name}（${clock(lastAt)}）` : `スマホの今の映像（${clock(lastAt)}）`;
+      const u = show(blob, cap);
+      if (obj.kind === 'board') { const i = new Image(); i.src = u; i.title = cap; i.onclick = () => show(blob, cap); $('wStrip').prepend(i); }
+      log(`${clock(lastAt)} ${obj.kind === 'board' ? '板書が届きました' : '映像が届きました'}`);
+    }
+    render();
+  });
+  if (!seenPhone) $('wPairBox').open = true;
+  const cmd = async (c, label) => { try { await link.send({ from: 'pc', kind: 'cmd', cmd: c, id: newSecret() }); log(`${clock(Date.now())} 指示を送りました: ${label}`); } catch (e) { log('送信できませんでした: ' + e.message); } };
+  $('wPeek').onclick = () => cmd('peek', '今の映像を確認');
+  $('wSnap').onclick = () => cmd('snap', '今の板書を保存');
+  $('wStop').onclick = () => {
+    const b = $('wStop');
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'もう一度押すと停止'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'スマホの記録を停止'; }, 4000); return; }
+    b.dataset.sure = ''; b.textContent = 'スマホの記録を停止'; cmd('stop', '停止');
+  };
+}
 
 function main() {
 const $ = id => document.getElementById(id);
@@ -209,7 +384,7 @@ const putFile = f => req(tx('files', 'readwrite').add(f));
 const filesOf = sid => req(tx('files').index('sid').getAll(sid));
 
 /* ---- 状態 ---- */
-let stream, rec, timer, wake, sess, det, startMs, bytes = 0, imgCount = 0, chunkNo = 0;
+let stream, rec, timer, statsTimer, wake, sess, det, startMs, bytes = 0, imgCount = 0, chunkNo = 0;
 let pendingJpeg = null;            // 現在の板書のJPEG（まだ保存していない）
 const small = document.createElement('canvas'), big = document.createElement('canvas');
 const sctx = small.getContext('2d', { willReadFrequently: true }), bctx = big.getContext('2d');
@@ -238,6 +413,33 @@ async function commit(blob, t, why) {
   await putFile({ sid: sess.id, name, type: 'image/jpeg', blob });
   bytes += blob.size; imgCount++; updateStats();
   log(`保存: ${name}（${why}, ${Math.round(blob.size / 1024)}KB）`);
+  if (link) thumb(blob).then(b => link.sendFile({ from: 'phone', kind: 'board', name, t }, b)).catch(e => log('PCへの送信に失敗: ' + e.message));
+}
+
+/* ---- PCとの連絡 ---- */
+let link = null, linkTimer, pollSince, seenCmd = new Set(), noteQ = [], netFail = 0;
+async function setupLink() {
+  const s = LS.get('lc-secret');
+  link = s ? await makeLink(s) : null;
+  $('pairState').textContent = s ? `PCと接続済みです（コード ${s.replace(/(.{4})/g, '$1 ').trim()}）。記録中は20秒ごとに状態を送ります。` : '未接続です。';
+}
+const status = (state, note) => ({ from: 'phone', kind: 'status', state, t: startMs ? (Date.now() - startMs) / 1000 : 0, img: imgCount, mb: bytes / 1048576, occ: det?.lastOcc || 0, warn: $('warn').textContent, note });
+async function sendLive() { if (link && v.videoWidth) await link.sendFile({ from: 'phone', kind: 'live' }, await thumb(v)); }
+async function linkTick() {
+  if (!link) return;
+  try {
+    await link.send(status('rec', noteQ.splice(0).join(' / ') || undefined));
+    for (const m of await link.poll(pollSince)) {
+      pollSince = m.id;
+      let o; try { o = (await link.open(m)).obj; } catch (e) { continue; }
+      if (o.from !== 'pc' || o.kind !== 'cmd' || seenCmd.has(o.id)) continue;
+      seenCmd.add(o.id); log('PCからの指示: ' + o.cmd);
+      if (o.cmd === 'peek') { await sendLive(); noteQ.push('映像を送りました'); }
+      if (o.cmd === 'snap') { await commit(await grabJpeg(cfg().side), (Date.now() - startMs) / 1000, 'PCから'); noteQ.push('板書を保存しました'); }
+      if (o.cmd === 'stop') { await stop(); return; }
+    }
+    netFail = 0;
+  } catch (e) { if (++netFail === 3) log('PCと連絡できません（通信を確認してください）'); }
 }
 
 async function tick() {
@@ -293,7 +495,12 @@ async function start() {
   rec.start(10000);              // 10秒ごとに保存（途中で落ちても消えない）
 
   timer = setInterval(tick, c.int * 1000);
-  setInterval(updateStats, 1000);
+  clearInterval(statsTimer); statsTimer = setInterval(updateStats, 1000);
+  if (link) {
+    pollSince = Math.floor(startMs / 1000); seenCmd = new Set(); noteQ = ['記録を開始しました'];
+    linkTimer = setInterval(linkTick, 20000); setTimeout(linkTick, 1500);
+    setTimeout(() => sendLive().catch(() => {}), 6000);   // 開始直後に、向きの確認用の映像を1枚送る
+  }
   await lockScreen();
   $('bStart').textContent = '停止して保存'; $('bStart').className = 'stop';
   $('bDim').disabled = $('bSnap').disabled = false; $('warn').textContent = '';
@@ -301,13 +508,15 @@ async function start() {
 }
 
 async function stop() {
-  clearInterval(timer);
+  if (!sess) return;
+  clearInterval(timer); clearInterval(linkTimer);
   const t = (Date.now() - startMs) / 1000;
   if (pendingJpeg) await commit(pendingJpeg.blob, pendingJpeg.t, '終了時');
   else if (v.videoWidth) await commit(await grabJpeg(cfg().side), t, '終了時');
   await new Promise(r => { rec.onstop = () => setTimeout(r, 500); rec.stop(); });
   stream.getTracks().forEach(t => t.stop());
   try { await wake?.release(); } catch (e) {}
+  if (link) link.send(status('stopped', '記録を停止しました')).catch(() => {});
   log('停止しました'); sess = null; startMs = 0;
   $('bStart').textContent = '録音・撮影を開始'; $('bStart').className = 'main';
   $('bDim').disabled = $('bSnap').disabled = true; $('hud').textContent = '停止中';
@@ -356,9 +565,22 @@ async function renderSessions() {
   }
 }
 
+/* ---- 接続（PCのQRコードを読み取ると #pair=コード で開かれる） ---- */
+if (location.hash.startsWith('#pair=')) {
+  LS.set('lc-secret', location.hash.slice(6).toLowerCase());
+  history.replaceState(null, '', location.pathname);
+  $('warn').textContent = 'PCと接続しました。記録を始めると、PCで状態が見られます。';
+}
+$('bPair').onclick = () => { const c = $('pairCode').value.replace(/\s/g, '').toLowerCase(); if (c.length < 8) { $('warn').textContent = 'コードが短すぎます。'; return; } LS.set('lc-secret', c); $('pairCode').value = ''; setupLink(); };
+$('bUnpair').onclick = () => { LS.del('lc-secret'); setupLink(); };
+setupLink();
+
 openDB().then(d => { db = d; renderSessions(); }).catch(e => $('warn').textContent = '保存領域を開けません: ' + e.message);
 if (!navigator.mediaDevices?.getUserMedia) $('warn').textContent = 'このページはhttpsで開く必要があります。';
 }
+
+if (typeof document === 'undefined') { globalThis.BoardDetector = BoardDetector; globalThis.inkMap = inkMap; }
+else route();
 }
 </script>
 </body>

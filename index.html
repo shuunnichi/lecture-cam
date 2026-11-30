@@ -40,6 +40,18 @@ input[type=number]{font:inherit;font-size:16px;width:90px;background:#000;color:
 #dim.on{display:flex}
 .warn{color:#ffb4a8;font-size:13px}
 main{max-width:640px;margin:0 auto}
+select{font:inherit;font-size:16px;background:#000;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;width:100%}
+label select{width:auto}
+/* 横持ち：映像を左、操作を右に並べる */
+@media (orientation:landscape) and (max-height:540px){
+  main#rec{max-width:none}
+  h1,p.note:first-of-type,.toplink{display:none}
+  .live{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;align-items:start;margin-top:8px}
+  .view{aspect-ratio:auto;height:calc(100vh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+  .stats{margin-top:0}
+  .stat b{font-size:18px}
+  button{min-height:44px}
+}
 input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px}
 .toplink{float:right;margin-top:20px;font-size:13px;color:#7cc4ff}
 /* PCの見守り画面 */
@@ -60,6 +72,7 @@ input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:va
 .code{font-size:22px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
 </head>
 <body>
 <main id="rec">
@@ -67,14 +80,18 @@ input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:va
 <h1>板書レコーダー</h1>
 <p class="note">音声を録音しながら、黒板が消される直前の画像だけを保存します。録画はしません。</p>
 
+<div class="live">
 <div class="view"><video id="v" playsinline muted></video><div class="hud" id="hud">停止中</div></div>
-
+<div class="panel">
 <div class="stats">
   <div class="stat"><b id="sTime">0:00</b><span>経過</span></div>
   <div class="stat"><b id="sImg">0</b><span>保存した板書</span></div>
   <div class="stat"><b id="sSize">0 MB</b><span>使用容量</span></div>
 </div>
 
+<div class="row" id="srcRow" hidden>
+  <select id="cSrc"><option value="cam">入力：カメラ</option><option value="tab">入力：画面・タブ共有（PCでのテスト用）</option></select>
+</div>
 <div class="row">
   <button class="main" id="bStart">録音・撮影を開始</button>
 </div>
@@ -83,6 +100,8 @@ input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:va
   <button id="bSnap" disabled>今の板書を保存</button>
 </div>
 <p class="warn" id="warn"></p>
+</div>
+</div>
 
 <details>
   <summary>設定</summary>
@@ -91,7 +110,9 @@ input[type=text]{font:inherit;font-size:16px;width:100%;background:#000;color:va
   <label>消去とみなす割合（%）<input type="number" id="cErase" value="30" min="5" max="90"></label>
   <label>強制保存の間隔（分）<input type="number" id="cForce" value="10" min="1" max="60"></label>
   <label>画像の長辺（px）<input type="number" id="cSide" value="1600" min="640" max="3840"></label>
-  <label>音声ビットレート（kbps）<input type="number" id="cKbps" value="32" min="16" max="128"></label>
+  <label>音声ビットレート（mp3, kbps）<input type="number" id="cKbps" value="32" min="16" max="64"></label>
+  <label>保存する画像の回転<select id="cRot"><option value="0">回転しない</option><option value="90">右に90°</option><option value="270">左に90°</option><option value="180">180°</option></select></label>
+  <p class="note">横持ちで撮るときは、iPhoneの「画面縦向きのロック」を切っておくと、画像がそのまま横向きで保存されます。ロックしたまま撮ると画像が縦になるので、そのときは回転を選んでください。</p>
 </details>
 
 <details>
@@ -402,10 +423,54 @@ function grabSmall() {
   return { g, w, h };
 }
 function grabJpeg(side) {
-  const s = Math.min(1, side / Math.max(v.videoWidth, v.videoHeight));
-  big.width = Math.round(v.videoWidth * s); big.height = Math.round(v.videoHeight * s);
-  bctx.drawImage(v, 0, 0, big.width, big.height);
+  const s = Math.min(1, side / Math.max(v.videoWidth, v.videoHeight)), rot = +$('cRot').value;
+  const w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s), sw = rot % 180 !== 0;
+  big.width = sw ? h : w; big.height = sw ? w : h;
+  bctx.setTransform(1, 0, 0, 1, 0, 0);
+  bctx.translate(big.width / 2, big.height / 2); bctx.rotate(rot * Math.PI / 180);
+  bctx.drawImage(v, -w / 2, -h / 2, w, h);
   return new Promise(r => big.toBlob(r, 'image/jpeg', 0.7));
+}
+
+/* ---- 音声：その場で16kHzモノラルのmp3に変換して保存 ---- */
+class Mp3Rec {
+  constructor(ctx, stream, kbps, onChunk) {
+    this.ctx = ctx; this.onChunk = onChunk; this.parts = []; this.size = 0;
+    this.enc = new lamejs.Mp3Encoder(1, 16000, kbps);
+    this.ratio = ctx.sampleRate / 16000; this.phase = 0; this.sum = 0; this.cnt = 0;
+    this.pcm = new Int16Array(16000); this.n = 0;
+    this.src = ctx.createMediaStreamSource(stream);
+    this.proc = ctx.createScriptProcessor(4096, 1, 1);
+    this.mute = ctx.createGain(); this.mute.gain.value = 0;
+    this.proc.onaudioprocess = e => this.push(e.inputBuffer.getChannelData(0));
+    this.src.connect(this.proc); this.proc.connect(this.mute); this.mute.connect(ctx.destination);
+    this.flushTimer = setInterval(() => this.flush(), 10000);   // 10秒ごとに保存
+  }
+  push(x) {
+    for (let i = 0; i < x.length; i++) {                     // 平均をとりながら16kHzに間引く
+      this.sum += x[i]; this.cnt++; this.phase++;
+      if (this.phase >= this.ratio) {
+        const s = Math.max(-1, Math.min(1, this.sum / this.cnt));
+        this.pcm[this.n++] = s < 0 ? s * 32768 : s * 32767;
+        this.sum = 0; this.cnt = 0; this.phase -= this.ratio;
+        if (this.n === this.pcm.length) this.encode();
+      }
+    }
+  }
+  encode() {
+    for (let i = 0; i + 1152 <= this.n; i += 1152) { const b = this.enc.encodeBuffer(this.pcm.subarray(i, i + 1152)); if (b.length) { this.parts.push(new Uint8Array(b)); this.size += b.length; } }
+    const rest = this.n % 1152; this.pcm.copyWithin(0, this.n - rest, this.n); this.n = rest;
+  }
+  flush(final) {
+    this.encode();
+    if (final) { const b = this.enc.flush(); if (b.length) this.parts.push(new Uint8Array(b)); }
+    if (this.parts.length) { this.onChunk(new Blob(this.parts, { type: 'audio/mpeg' })); this.parts = []; this.size = 0; }
+  }
+  stop() {
+    clearInterval(this.flushTimer);
+    try { this.src.disconnect(); this.proc.disconnect(); this.mute.disconnect(); } catch (e) {}
+    this.flush(true);
+  }
 }
 async function commit(blob, t, why) {
   if (!blob) return;
@@ -424,7 +489,7 @@ async function setupLink() {
   $('pairState').textContent = s ? `PCと接続済みです（コード ${s.replace(/(.{4})/g, '$1 ').trim()}）。記録中は20秒ごとに状態を送ります。` : '未接続です。';
 }
 const status = (state, note) => ({ from: 'phone', kind: 'status', state, t: startMs ? (Date.now() - startMs) / 1000 : 0, img: imgCount, mb: bytes / 1048576, occ: det?.lastOcc || 0, warn: $('warn').textContent, note });
-async function sendLive() { if (link && v.videoWidth) await link.sendFile({ from: 'phone', kind: 'live' }, await thumb(v)); }
+async function sendLive() { if (link && v.videoWidth) await link.sendFile({ from: 'phone', kind: 'live' }, await thumb(await grabJpeg(1280))); }
 async function linkTick() {
   if (!link) return;
   try {
@@ -445,6 +510,11 @@ async function linkTick() {
 async function tick() {
   if (!v.videoWidth) return;
   const t = (Date.now() - startMs) / 1000, { g, w, h } = grabSmall();
+  if (det.buf.length && det.buf[0].length !== g.length) {      // スマホの向きが変わった
+    if (pendingJpeg) await commit(pendingJpeg.blob, pendingJpeg.t, '向きが変わる前');
+    pendingJpeg = null; const lc = det.lastCommitT; det = new BoardDetector(cfg()); det.lastCommitT = lc;
+    log('スマホの向きが変わったので、判定をやり直します');
+  }
   const a = det.step(g, w, h, t);
   if (a.commit) { const b = pendingJpeg; if (!a.keep) pendingJpeg = null; det.lastCommitT = t; await commit(b?.blob, b?.t ?? t, a.reason); }
   if (a.capture) { const blob = await grabJpeg(cfg().side); pendingJpeg = { blob, t }; log(`板書を更新（${a.reason}）`); }
@@ -467,14 +537,21 @@ document.addEventListener('visibilitychange', () => {
   else log('アプリが裏に回りました（録音・撮影が止まる可能性があります）');
 });
 
+let actx;
 async function start() {
-  const c = cfg();
+  const c = cfg(), src = $('cSrc').value;
+  if (typeof lamejs === 'undefined') { $('warn').textContent = 'mp3変換の部品を読み込めていません。通信を確認して、ページを再読み込みしてください。'; return; }
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();   // タップの直後に作る（iOSの決まり）
+  actx.resume();
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 5, max: 10 } },
-      audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true }
-    });
-  } catch (e) { $('warn').textContent = 'カメラ・マイクを使えません: ' + e.message; return; }
+    stream = src === 'tab'
+      ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: true })
+      : await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 5, max: 10 } },
+          audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true }
+        });
+  } catch (e) { $('warn').textContent = (src === 'tab' ? '画面を共有できません: ' : 'カメラ・マイクを使えません: ') + e.message; return; }
+  if (src === 'tab') stream.getVideoTracks()[0].onended = () => sess && stop();
   v.srcObject = stream; await v.play();
   try { await navigator.storage?.persist?.(); } catch (e) {}
 
@@ -484,15 +561,14 @@ async function start() {
   bytes = 0; imgCount = 0; chunkNo = 0; pendingJpeg = null;
   det = new BoardDetector(c); startMs = Date.now();
 
-  const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-  const ext = mime.startsWith('audio/mp4') ? 'm4a' : 'webm';
-  rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()), { mimeType: mime, audioBitsPerSecond: c.kbps * 1000 });
-  rec.ondataavailable = async e => {
-    if (!e.data.size) return;
-    await putFile({ sid: sess.id, name: `audio.${ext}`, part: chunkNo++, type: mime.split(';')[0], blob: e.data });
-    bytes += e.data.size; updateStats();
-  };
-  rec.start(10000);              // 10秒ごとに保存（途中で落ちても消えない）
+  const sid = sess.id;
+  rec = null;
+  if (stream.getAudioTracks().length) {
+    rec = new Mp3Rec(actx, new MediaStream(stream.getAudioTracks()), c.kbps, async blob => {
+      await putFile({ sid, name: 'audio.mp3', part: chunkNo++, type: 'audio/mpeg', blob });
+      bytes += blob.size; updateStats();
+    });
+  } else log('音声がありません（タブ共有で「音声を共有」をオンにしてください）');
 
   timer = setInterval(tick, c.int * 1000);
   clearInterval(statsTimer); statsTimer = setInterval(updateStats, 1000);
@@ -504,7 +580,7 @@ async function start() {
   await lockScreen();
   $('bStart').textContent = '停止して保存'; $('bStart').className = 'stop';
   $('bDim').disabled = $('bSnap').disabled = false; $('warn').textContent = '';
-  log(`開始（音声: ${mime}, ${c.kbps}kbps / 間隔 ${c.int}秒）`);
+  log(`開始（音声: mp3 ${c.kbps}kbps・${actx.sampleRate}Hzから変換 / 間隔 ${c.int}秒 / 映像 ${v.videoWidth}×${v.videoHeight}）`);
 }
 
 async function stop() {
@@ -513,7 +589,7 @@ async function stop() {
   const t = (Date.now() - startMs) / 1000;
   if (pendingJpeg) await commit(pendingJpeg.blob, pendingJpeg.t, '終了時');
   else if (v.videoWidth) await commit(await grabJpeg(cfg().side), t, '終了時');
-  await new Promise(r => { rec.onstop = () => setTimeout(r, 500); rec.stop(); });
+  if (rec) { rec.stop(); await new Promise(r => setTimeout(r, 500)); }
   stream.getTracks().forEach(t => t.stop());
   try { await wake?.release(); } catch (e) {}
   if (link) link.send(status('stopped', '記録を停止しました')).catch(() => {});
@@ -574,6 +650,7 @@ if (location.hash.startsWith('#pair=')) {
 $('bPair').onclick = () => { const c = $('pairCode').value.replace(/\s/g, '').toLowerCase(); if (c.length < 8) { $('warn').textContent = 'コードが短すぎます。'; return; } LS.set('lc-secret', c); $('pairCode').value = ''; setupLink(); };
 $('bUnpair').onclick = () => { LS.del('lc-secret'); setupLink(); };
 setupLink();
+if (navigator.mediaDevices?.getDisplayMedia && !/iPhone|iPad|Android/.test(navigator.userAgent)) $('srcRow').hidden = false;
 
 openDB().then(d => { db = d; renderSessions(); }).catch(e => $('warn').textContent = '保存領域を開けません: ' + e.message);
 if (!navigator.mediaDevices?.getUserMedia) $('warn').textContent = 'このページはhttpsで開く必要があります。';

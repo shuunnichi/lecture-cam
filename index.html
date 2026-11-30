@@ -490,7 +490,7 @@ async function watch() {
   for (const id of ['nTitle', 'nBand', 'nCount']) { const v = LS.get('lc-' + id); if (v !== null) $(id).checked = v === '1'; $(id).onchange = () => { LS.set('lc-' + id, $(id).checked ? '1' : '0'); render(); }; }
 
   const link = await makeLink(secret);
-  let last = null, lastAt = 0, seen = false, boards = [], warnUntil = 0, warnText = '';
+  let last = null, lastAt = 0, seen = false, boards = [], warnUntil = 0, warnText = '', shownAt = 0;
   const clock = ms => new Date(ms).toTimeString().slice(0, 5);
   function addEv(t, text, w) {
     const li = document.createElement('li'); if (w) li.className = 'w';
@@ -539,15 +539,17 @@ async function watch() {
       }
     }
     if (blob) {
-      const u = URL.createObjectURL(blob);
+      const u = URL.createObjectURL(blob), newest = m.time >= shownAt;   // 画像の読み込みが前後しても、いちばん新しいものを表示する
+      if (newest) shownAt = m.time;
       if (obj.kind === 'board') {
-        const b = { url: u, cap: `${fmtT(obj.t)}に保存・先生を消した合成画像` };
-        boards.push(b);
-        const f = document.createElement('figure'); f.dataset.u = u; const im = new Image(); im.src = u; im.alt = ''; const fc = document.createElement('figcaption'); fc.textContent = fmtT(obj.t);
-        f.append(im, fc); f.onclick = () => showBoard(b); $('wStrip').append(f);
+        const b = { url: u, t: obj.t, cap: `${fmtT(obj.t)}に保存・先生を消した合成画像` };
+        boards.push(b); boards.sort((x, y) => x.t - y.t);
+        const f = document.createElement('figure'); f.dataset.u = u; f.dataset.t = obj.t; const im = new Image(); im.src = u; im.alt = ''; const fc = document.createElement('figcaption'); fc.textContent = fmtT(obj.t);
+        f.append(im, fc); f.onclick = () => showBoard(b);
+        const after = [...$('wStrip').children].find(x => +x.dataset.t > obj.t); $('wStrip').insertBefore(f, after || null);
         $('wCount').textContent = `保存した板書（${boards.length}枚）`;
-        showBoard(b);
-      } else showBoard({ url: u, cap: `スマホの今の映像（${clock(lastAt)}）` });
+        if (newest) showBoard(b);
+      } else if (newest) showBoard({ url: u, cap: `スマホの今の映像（${clock(m.time * 1000)}）` });
     }
     render();
   });

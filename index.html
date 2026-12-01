@@ -140,8 +140,8 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
 .pair{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .pair svg{background:#fff;padding:6px;border-radius:6px;width:150px;height:150px}
 .code{font-size:22px;letter-spacing:.08em}
-.pframe{position:relative;width:100%;border-radius:12px;overflow:hidden;background:#1A211D;aspect-ratio:16/9}
-.pframe img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pframe{position:relative;width:calc(100% - 28px);margin:14px;background:#1A211D;aspect-ratio:16/9;user-select:none;-webkit-user-select:none}
+.pframe img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none;border-radius:6px}
 .pframe svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;overflow:visible}
 .pframe .wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#C9D1CB;font-size:14px}
 .wrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -294,11 +294,11 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
     <section id="wSetupSec" hidden>
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>スマホの準備</h1><span class="note" id="wPrevCap">映像を待っています</span></div>
       <div class="pframe" id="wPframe">
-        <img id="wPrev" alt="スマホのカメラ映像">
+        <img id="wPrev" alt="スマホのカメラ映像" draggable="false">
         <svg id="wQuad" aria-label="黒板の四隅。丸をドラッグして合わせます"><polygon id="wQpoly" fill="rgba(111,208,140,.1)" stroke="#6FD08C" stroke-width="2" stroke-dasharray="7 5"></polygon></svg>
         <div class="wait" id="wPrevWait">スマホの映像を待っています…</div>
       </div>
-      <p class="note">緑の丸をドラッグして黒板の四隅に合わせてください（合わせなくても記録できます）。斜めの分は、保存するときに正面から見た形に直します。映像は約8秒ごとに更新されます。</p>
+      <p class="note">緑の丸をドラッグして黒板の四隅に合わせてください（合わせなくても記録できます）。斜めの分は、保存するときに正面から見た形に直します。映像は約12秒ごとに更新されます。</p>
       <div class="wrow">
         <div class="seg" id="wKind" role="group" aria-label="写すもの"><button data-k="auto" aria-pressed="true">自動</button><button data-k="board" aria-pressed="false">黒板・白板</button><button data-k="screen" aria-pressed="false">画面</button></div>
         <button class="btn small" id="wRefresh">映像を更新</button>
@@ -479,7 +479,19 @@ async function makeLink(secret) {
       const r = await fetch(`${NTFY}/${topic}/json?poll=1&since=${since}`);
       return (await r.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === 'message');
     },
-    listen(onMsg, since = '2h') { const es = new EventSource(`${NTFY}/${topic}/sse?since=${since}`); es.onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'message') onMsg(m); }; return es; }
+    // 受信。切れたら少しずつ間をあけてつなぎ直す（すぐ再接続を繰り返すと回数制限にかかるため）
+    listen(onMsg, since = '2h') {
+      let es = null, lastId = null, delay = 5000, closed = false, timer = 0;
+      const open = () => {
+        if (closed) return;
+        es = new EventSource(`${NTFY}/${topic}/sse?since=${lastId || since}`);
+        es.onopen = () => { delay = 5000; };
+        es.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (x) { return; } if (m.event === 'message') { lastId = m.id; onMsg(m); } };
+        es.onerror = () => { es.close(); clearTimeout(timer); timer = setTimeout(open, delay); delay = Math.min(delay * 2, 120000); };
+      };
+      open();
+      return { close() { closed = true; clearTimeout(timer); if (es) es.close(); } };
+    }
   };
 }
 async function thumb(src, side = 560) {
@@ -603,9 +615,13 @@ async function watch() {
     render();
   });
   if (!seen) $('wPairBox').open = true;
-  const cmd = async (c, label, extra) => {
-    try { await link.send({ from: 'pc', kind: 'cmd', cmd: c, id: newSecret(), ...(extra || {}) }); if (label) addEv(clock(Date.now()), '指示を送信：' + label); }
-    catch (e) { addEv(clock(Date.now()), '送信できませんでした', true); }
+  const cmd = async (c, label, extra) => {      // 送れなかったら少し待って送り直す（中継サービスの回数制限のため）
+    const msg = { from: 'pc', kind: 'cmd', cmd: c, id: newSecret(), ...(extra || {}) };
+    for (const wait of [0, 5000, 15000]) {
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      try { await link.send(msg); if (label) addEv(clock(Date.now()), '指示を送信：' + label); return; } catch (e) {}
+    }
+    addEv(clock(Date.now()), '送信できませんでした（少し待ってからもう一度）', true);
   };
   /* 準備：四隅のドラッグ */
   const qs = $('wQuad'), qp = $('wQpoly'), hs = [];
@@ -617,8 +633,8 @@ async function watch() {
     g.addEventListener('pointerdown', e => {
       e.preventDefault(); g.setPointerCapture(e.pointerId); pEditAt = Date.now();
       const move = ev => { const r = qs.getBoundingClientRect(); pQuad[i] = [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; pEditAt = Date.now(); drawPQuad(); };
-      const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); pEditAt = Date.now(); cmd('setQuad', '', { quad: pQuad }); };
-      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up);
+      const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); pEditAt = Date.now(); cmd('setQuad', '', { quad: pQuad }); };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
     });
   }
   function drawPQuad() {
@@ -895,8 +911,8 @@ for (let i = 0; i < 4; i++) {
   g.addEventListener('pointerdown', e => {
     e.preventDefault(); g.setPointerCapture(e.pointerId);
     const move = ev => { const r = qsvg.getBoundingClientRect(); quad[i] = [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; drawQuad(); };
-    const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); saveQuad(); };
-    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up);
+    const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); saveQuad(); };
+    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
   });
 }
 function drawQuad() {
@@ -968,7 +984,7 @@ async function prepare(remote) {
   show('setup'); $('homeWarn').textContent = '';
   fitFrame(); loadQuad(); drawQuad(); startMeter(); checkPc(); checkDisk();
   await lockScreen();
-  if (link) { clearInterval(setupTimer); setupTimer = setInterval(() => sendPreview().catch(() => {}), 8000); setTimeout(() => sendPreview().catch(() => {}), 1500); }
+  if (link) { clearInterval(setupTimer); setupTimer = setInterval(() => sendPreview().catch(() => {}), 12000); setTimeout(() => sendPreview().catch(() => {}), 1500); }
   if (remote) {
     $('stTime').textContent = '準備中'; $('stImg').textContent = ''; $('stPc').textContent = 'PC ✓';
     $('stMid').textContent = 'PCで操作できます（shuunnichi.github.io/lecture-cam/#watch）。タップするとこの画面で操作します'; $('stMid').className = 'mid';

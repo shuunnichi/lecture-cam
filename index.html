@@ -567,7 +567,7 @@ self.onmessage = async (e) => {
   if (d.type === 'load') {
     const dtype = d.device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8';
     try {
-      asr = await pipeline('automatic-speech-recognition', d.model, { device: d.device, dtype, progress_callback: p => self.postMessage({ type: 'dl', p }) });
+      asr = await pipeline('automatic-speech-recognition', d.model, { device: d.device, dtype, progress_callback: p => { const now = Date.now(); if (p.status !== 'progress' || now - (self.__t || 0) > 400) { self.__t = now; self.postMessage({ type: 'dl', p }); } } });
       self.postMessage({ type: 'loaded', device: d.device });
     } catch (err) { self.postMessage({ type: 'loadfail', msg: d.device + ': ' + (err && err.message || err) }); }
   }
@@ -632,13 +632,14 @@ function transcribe() {
       // GPUが使えるときはGPU、だめならCPU。失敗したら新しいワーカーでやり直す
       const workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
       let gpu = null; try { gpu = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (e) {}
-      let worker = null, device = null;
+      let worker = null, device = null, lastDl = 0;
       for (const dev of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
         const w = new Worker(workerUrl, { type: 'module' });
         const ok = await new Promise(res => {
           w.onmessage = e => {
             const d = e.data;
-            if (d.type === 'dl' && d.p.status === 'progress' && d.p.total) status(`部品をダウンロード中 ${d.p.file || ''} ${Math.round(d.p.progress || 0)}%`);
+            if (d.type === 'dl' && d.p.status === 'progress' && d.p.total && performance.now() - lastDl > 500) { lastDl = performance.now(); status(`部品をダウンロード中（初回のみ） ${d.p.file || ''} ${Math.round(d.p.progress || 0)}%`); }
+            if (d.type === 'dl' && d.p.status === 'ready') status('部品を準備しています…（少し画面が重くなることがあります）');
             if (d.type === 'loaded') res(true);
             if (d.type === 'loadfail') { console.warn(d.msg); res(false); }
           };

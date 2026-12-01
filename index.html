@@ -565,14 +565,11 @@ let asr = null;
 self.onmessage = async (e) => {
   const d = e.data;
   if (d.type === 'load') {
-    const tries = d.webgpu ? [['webgpu', { encoder_model: 'fp32', decoder_model_merged: 'q4' }], ['wasm', 'q8']] : [['wasm', 'q8']];
-    for (const [device, dtype] of tries) {
-      try {
-        asr = await pipeline('automatic-speech-recognition', d.model, { device, dtype, progress_callback: p => self.postMessage({ type: 'dl', p }) });
-        self.postMessage({ type: 'loaded', device }); return;
-      } catch (err) { self.postMessage({ type: 'warn', msg: device + ': ' + (err && err.message || err) }); }
-    }
-    self.postMessage({ type: 'error', msg: 'モデルを読み込めませんでした' });
+    const dtype = d.device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8';
+    try {
+      asr = await pipeline('automatic-speech-recognition', d.model, { device: d.device, dtype, progress_callback: p => self.postMessage({ type: 'dl', p }) });
+      self.postMessage({ type: 'loaded', device: d.device });
+    } catch (err) { self.postMessage({ type: 'loadfail', msg: d.device + ': ' + (err && err.message || err) }); }
   }
   if (d.type === 'run') {
     try { const out = await asr(d.audio, { language: 'japanese', task: 'transcribe' }); self.postMessage({ type: 'chunk', i: d.i, text: out.text }); }
@@ -632,7 +629,26 @@ function transcribe() {
       const buf = await ac.decodeAudioData(await audioFile.arrayBuffer()); ac.close();
       const pcm = buf.getChannelData(0), SR = 16000, CH = 28 * SR, n = Math.ceil(pcm.length / CH);
       status(`音声 ${fmtT(pcm.length / SR)}。文字起こしの部品を準備しています（初回はダウンロードに時間がかかります）…`);
-      const worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+      // GPUが使えるときはGPU、だめならCPU。失敗したら新しいワーカーでやり直す
+      const workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
+      let gpu = null; try { gpu = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (e) {}
+      let worker = null, device = null;
+      for (const dev of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+        const w = new Worker(workerUrl, { type: 'module' });
+        const ok = await new Promise(res => {
+          w.onmessage = e => {
+            const d = e.data;
+            if (d.type === 'dl' && d.p.status === 'progress' && d.p.total) status(`部品をダウンロード中 ${d.p.file || ''} ${Math.round(d.p.progress || 0)}%`);
+            if (d.type === 'loaded') res(true);
+            if (d.type === 'loadfail') { console.warn(d.msg); res(false); }
+          };
+          w.onerror = e => { console.warn(e.message); res(false); };
+          w.postMessage({ type: 'load', model: $('tModel').value, device: dev });
+        });
+        if (ok) { worker = w; device = dev; break; }
+        w.terminate();
+      }
+      if (!worker) throw new Error('文字起こしの部品を読み込めませんでした（通信や空きメモリを確認してください）');
       const segs = [];
       await new Promise((resolve, reject) => {
         let i = 0, t0 = 0;
@@ -647,9 +663,6 @@ function transcribe() {
         };
         worker.onmessage = e => {
           const d = e.data;
-          if (d.type === 'dl' && d.p.status === 'progress' && d.p.total) status(`部品をダウンロード中 ${d.p.file || ''} ${Math.round(d.p.progress || 0)}%`);
-          if (d.type === 'warn') console.warn(d.msg);
-          if (d.type === 'loaded') { status(`文字起こし中…（${d.device === 'webgpu' ? 'GPU' : 'CPU'}で処理）`); t0 = performance.now(); next(); }
           if (d.type === 'chunk') {
             const text = d.text.trim();
             if (text && !HALLU.test(text)) segs.push({ t: d.i * 28, text });
@@ -661,7 +674,7 @@ function transcribe() {
           if (d.type === 'error') reject(new Error(d.msg));
         };
         worker.onerror = e => reject(new Error(e.message || '文字起こしの部品でエラーが起きました'));
-        worker.postMessage({ type: 'load', model: $('tModel').value, webgpu: !!navigator.gpu });
+        status(`文字起こし中…（${device === 'webgpu' ? 'GPU' : 'CPU'}で処理）`); t0 = performance.now(); next();
       });
       worker.terminate();
       doc = buildDoc(segs, boards, title); $('tOut').value = doc; $('tBar').style.width = '100%';

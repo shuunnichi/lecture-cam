@@ -140,6 +140,14 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
 .pair{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .pair svg{background:#fff;padding:6px;border-radius:6px;width:150px;height:150px}
 .code{font-size:22px;letter-spacing:.08em}
+.pframe{position:relative;width:100%;border-radius:12px;overflow:hidden;background:#1A211D;aspect-ratio:16/9}
+.pframe img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pframe svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;overflow:visible}
+.pframe .wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#C9D1CB;font-size:14px}
+.wrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.wrow .seg{flex:1 1 300px}
+.btn.big{height:54px;font-size:17px}
+.hintcard{background:var(--card);border-radius:14px;padding:16px;font-size:14px;line-height:1.7}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
@@ -149,7 +157,9 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
 <!-- ===================== スマホ：ホーム ===================== -->
 <main id="home" hidden>
   <div style="display:flex;justify-content:space-between;align-items:baseline"><h1>板書レコーダー</h1><a href="#watch" style="font-size:13px">PCで見る画面 →</a></div>
-  <button class="btn main" id="bPrepare"><span class="recdot"></span>カメラを準備する</button>
+  <button class="btn main" id="bRemote"><span class="recdot"></span>PCから操作する</button>
+  <p class="note" id="remoteNote">スマホを置いてこのボタンを押すと、四隅の調整・開始・停止をPCでできます。</p>
+  <button class="btn" id="bPrepare">スマホで準備する</button>
   <div class="row" id="srcRow" hidden><select id="cSrc" style="width:100%"><option value="cam">入力：カメラ</option><option value="tab">入力：画面・タブ共有（PCでのテスト用）</option></select></div>
   <p class="warn" id="homeWarn"></p>
   <section><h2 style="font-size:15px;font-weight:500;margin:6px 0 8px">記録</h2><div class="sesslist" id="sessions"><p class="note">まだありません。</p></div></section>
@@ -281,7 +291,25 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
     </div>
   </div></header>
   <div class="wmain">
-    <section>
+    <section id="wSetupSec" hidden>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>スマホの準備</h1><span class="note" id="wPrevCap">映像を待っています</span></div>
+      <div class="pframe" id="wPframe">
+        <img id="wPrev" alt="スマホのカメラ映像">
+        <svg id="wQuad" aria-label="黒板の四隅。丸をドラッグして合わせます"><polygon id="wQpoly" fill="rgba(111,208,140,.1)" stroke="#6FD08C" stroke-width="2" stroke-dasharray="7 5"></polygon></svg>
+        <div class="wait" id="wPrevWait">スマホの映像を待っています…</div>
+      </div>
+      <p class="note">緑の丸をドラッグして黒板の四隅に合わせてください（合わせなくても記録できます）。斜めの分は、保存するときに正面から見た形に直します。映像は約8秒ごとに更新されます。</p>
+      <div class="wrow">
+        <div class="seg" id="wKind" role="group" aria-label="写すもの"><button data-k="auto" aria-pressed="true">自動</button><button data-k="board" aria-pressed="false">黒板・白板</button><button data-k="screen" aria-pressed="false">画面</button></div>
+        <button class="btn small" id="wRefresh">映像を更新</button>
+        <button class="btn small" id="wQReset">四隅をリセット</button>
+      </div>
+      <div class="wrow" id="wChecks" style="font-size:13px;color:var(--sub)"></div>
+      <button class="btn main big" id="wStart"><span class="recdot"></span>記録を開始</button>
+      <button class="btn small" id="wCancel" style="align-self:flex-start">準備をやめる</button>
+    </section>
+    <section id="wBoardSec">
+      <div class="hintcard" id="wHint">スマホを置いて、スマホの画面で「PCから操作する」を押してください。ここに映像が出て、四隅の調整と記録の開始ができます。</div>
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>いまの黒板</h1><span class="note" id="wCap"></span></div>
       <div class="shot" id="wShot">まだ画像が届いていません</div>
       <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px"><h2 id="wCount">保存した板書</h2></div>
@@ -451,7 +479,7 @@ async function makeLink(secret) {
       const r = await fetch(`${NTFY}/${topic}/json?poll=1&since=${since}`);
       return (await r.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === 'message');
     },
-    listen(onMsg) { const es = new EventSource(`${NTFY}/${topic}/sse?since=2h`); es.onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'message') onMsg(m); }; return es; }
+    listen(onMsg, since = '2h') { const es = new EventSource(`${NTFY}/${topic}/sse?since=${since}`); es.onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'message') onMsg(m); }; return es; }
   };
 }
 async function thumb(src, side = 560) {
@@ -491,6 +519,8 @@ async function watch() {
 
   const link = await makeLink(secret);
   let last = null, lastAt = 0, seen = false, boards = [], warnUntil = 0, warnText = '', shownAt = 0;
+  let pQuad = [[0, 0], [1, 0], [1, 1], [0, 1]], pEditAt = 0, prevAt = 0;
+  const isSetup = () => last && (last.state === 'setup' || last.state === 'ready') && (Date.now() - lastAt) / 1000 < 70;
   const clock = ms => new Date(ms).toTimeString().slice(0, 5);
   function addEv(t, text, w) {
     const li = document.createElement('li'); if (w) li.className = 'w';
@@ -505,15 +535,20 @@ async function watch() {
   function render() {
     const pill = $('wPill'), head = $('wHead');
     let state = 'idle', label = 'スマホを待っています', age = 0;
+    const setup = isSetup();
+    $('wSetupSec').hidden = !setup; $('wBoardSec').hidden = setup;
     if (last) {
       age = (Date.now() - lastAt) / 1000;
-      if (last.state === 'stopped') { state = 'idle'; label = '停止しています'; }
+      if (setup) { state = 'ok'; label = '準備中（PCで操作できます）'; }
+      else if (last.state === 'stopped' || last.state === 'setup' || last.state === 'ready') { state = 'idle'; label = last.state === 'stopped' ? '停止しています' : 'スマホを待っています'; }
       else if (age > 70) { state = 'bad'; label = '連絡が途切れています'; }
       else { state = 'ok'; label = '記録中 ' + fmtT(last.t + age); }
       $('wOcc').textContent = Math.round(last.occ * 100) + '%'; $('wSize').textContent = last.mb.toFixed(1) + 'MB';
       $('wImg').textContent = last.img + '枚'; $('wAud').textContent = last.lvl == null ? '-' : last.lvl > 0.02 ? '良好' : last.lvl > 0.004 ? '小さい' : 'ほぼ無音';
       $('wAge').textContent = `最後の連絡 ${Math.round(age)}秒前（${clock(lastAt)}）` + (state === 'bad' ? '・画面ロックやアプリの切り替えで止まった可能性があります' : '');
     }
+    $('wHint').hidden = !!(last && last.state === 'rec' && age < 70);
+    if (setup && prevAt) $('wPrevCap').textContent = `スマホの映像（${Math.round((Date.now() - prevAt) / 1000)}秒前）`;
     const warn = state === 'ok' && Date.now() < warnUntil;
     pill.className = 'pill ' + (state === 'ok' ? (warn ? '' : 'ok') : state === 'bad' ? 'bad' : '');
     $('wState').textContent = warn ? '要確認：' + warnText : label;
@@ -531,6 +566,20 @@ async function watch() {
     if (!seen) { seen = true; $('wPairBox').open = false; }
     lastAt = m.time * 1000;
     const tLabel = obj.t != null ? fmtT(obj.t) : clock(lastAt);
+    if (obj.kind === 'preview') {
+      last = obj;
+      if (blob && m.time * 1000 >= prevAt) {
+        prevAt = m.time * 1000; const im = $('wPrev'); if (im.src) URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(blob);
+        im.onload = () => { $('wPframe').style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`; drawPQuad(); };
+        $('wPrevWait').hidden = true;
+        if (Date.now() - pEditAt > 10000 && Array.isArray(obj.quad)) { pQuad = obj.quad.map(p => p.slice()); }
+        for (const b of $('wKind').children) b.setAttribute('aria-pressed', String(b.dataset.k === obj.k));
+        const c = []; c.push(obj.lvl == null ? 'マイク：-' : obj.lvl > 0.004 ? 'マイク：音が入っている' : 'マイク：音が小さい');
+        if (obj.disk != null) c.push(`空き容量：約${obj.disk.toFixed(1)}GB`);
+        $('wChecks').textContent = c.join('　'); drawPQuad();
+      }
+      render(); return;
+    }
     if (obj.kind === 'status') {
       last = obj;
       for (const n of obj.notes || []) {
@@ -554,10 +603,36 @@ async function watch() {
     render();
   });
   if (!seen) $('wPairBox').open = true;
-  const cmd = async (c, label) => {
-    try { await link.send({ from: 'pc', kind: 'cmd', cmd: c, id: newSecret() }); addEv(clock(Date.now()), '指示を送信：' + label); }
+  const cmd = async (c, label, extra) => {
+    try { await link.send({ from: 'pc', kind: 'cmd', cmd: c, id: newSecret(), ...(extra || {}) }); if (label) addEv(clock(Date.now()), '指示を送信：' + label); }
     catch (e) { addEv(clock(Date.now()), '送信できませんでした', true); }
   };
+  /* 準備：四隅のドラッグ */
+  const qs = $('wQuad'), qp = $('wQpoly'), hs = [];
+  for (let i = 0; i < 4; i++) {
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const hit = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); hit.setAttribute('r', 22); hit.setAttribute('fill', 'transparent');
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); dot.setAttribute('r', 9); dot.setAttribute('fill', '#0D0F0E'); dot.setAttribute('stroke', '#6FD08C'); dot.setAttribute('stroke-width', 3);
+    g.append(hit, dot); g.style.cursor = 'grab'; qs.append(g); hs.push(g);
+    g.addEventListener('pointerdown', e => {
+      e.preventDefault(); g.setPointerCapture(e.pointerId); pEditAt = Date.now();
+      const move = ev => { const r = qs.getBoundingClientRect(); pQuad[i] = [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; pEditAt = Date.now(); drawPQuad(); };
+      const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); pEditAt = Date.now(); cmd('setQuad', '', { quad: pQuad }); };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up);
+    });
+  }
+  function drawPQuad() {
+    const r = qs.getBoundingClientRect(), W = r.width, H = r.height; if (!W) return;
+    qs.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    qp.setAttribute('points', pQuad.map(p => `${p[0] * W},${p[1] * H}`).join(' '));
+    hs.forEach((g, i) => g.setAttribute('transform', `translate(${pQuad[i][0] * W},${pQuad[i][1] * H})`));
+  }
+  new ResizeObserver(drawPQuad).observe($('wPframe'));
+  $('wQReset').onclick = () => { pQuad = [[0, 0], [1, 0], [1, 1], [0, 1]]; pEditAt = Date.now(); drawPQuad(); cmd('setQuad', '', { quad: pQuad }); };
+  $('wRefresh').onclick = () => cmd('preview', '');
+  for (const b of $('wKind').children) b.onclick = () => { for (const x of $('wKind').children) x.setAttribute('aria-pressed', String(x === b)); cmd('setKind', '', { k: b.dataset.k }); };
+  $('wStart').onclick = () => { $('wStart').disabled = true; setTimeout(() => $('wStart').disabled = false, 5000); cmd('start', '記録を開始'); };
+  $('wCancel').onclick = () => cmd('cancel', '準備をやめる');
   $('wPeek').onclick = () => cmd('peek', '今の映像を確認');
   $('wSnap').onclick = () => cmd('snap', '今の板書を保存');
   $('wStop').onclick = () => {
@@ -696,11 +771,43 @@ class Mp3Rec {
 }
 
 /* ---- PCとの連絡 ---- */
-let link = null, linkTimer, pollSince, seenCmd = new Set(), notes = [], netFail = 0, lastSent = 0;
+let link = null, linkTimer, seenCmd = new Set(), notes = [], netFail = 0, lastSent = 0;
+let cmdES = null, listenFrom = 0;
 async function setupLink() {
   const s = LS.get('lc-secret');
+  if (cmdES) { cmdES.close(); cmdES = null; }
   link = s ? await makeLink(s) : null;
   $('pairState').textContent = s ? `PCと接続済みです（コード ${s.replace(/(.{4})/g, '$1 ').trim()}）。` : '未接続です。';
+  $('bRemote').disabled = !link; $('remoteNote').textContent = link ? 'スマホを置いてこのボタンを押すと、四隅の調整・開始・停止をPCでできます。' : 'PCと接続すると使えます（下の「PCで状態を見る」）。';
+  if (link) { listenFrom = Math.floor(Date.now() / 1000); cmdES = link.listen(onCmd, listenFrom); }
+}
+// PCからの指示（接続している間ずっと受け取る。スマホが準備中か記録中のときだけ実行）
+async function onCmd(m) {
+  if (m.time < listenFrom) return;
+  let o; try { o = (await link.open(m)).obj; } catch (e) { return; }
+  if (o.from !== 'pc' || o.kind !== 'cmd' || seenCmd.has(o.id)) return;
+  seenCmd.add(o.id);
+  const ready = !!stream && !sess;
+  log('PCからの指示: ' + o.cmd + (sess || ready ? '' : '（準備していないので無視）'));
+  try {
+    if (o.cmd === 'peek') { if (sess) { await sendLive(); note('映像を送りました'); } else if (ready) await sendPreview(); }
+    if (o.cmd === 'preview' && ready) await sendPreview();
+    if (o.cmd === 'snap' && sess) await commit(await grabJpeg(cfg().side), nowT(), 'PCから');
+    if (o.cmd === 'stop' && sess) await stopRec();
+    if (o.cmd === 'start' && ready) await startRec();
+    if (o.cmd === 'cancel' && ready) cancelSetup();
+    if (o.cmd === 'setQuad' && ready && Array.isArray(o.quad) && o.quad.length === 4) { quad = o.quad.map(p => [Math.min(1, Math.max(0, +p[0])), Math.min(1, Math.max(0, +p[1]))]); saveQuad(); drawQuad(); }
+    if (o.cmd === 'setKind' && ready && ['auto', 'board', 'screen'].includes(o.k)) setKind(o.k);
+  } catch (e) { log('指示の実行に失敗: ' + e.message); }
+}
+// 準備中：映像（補正前）と状態をPCへ
+let setupTimer = 0, curLevel = null;
+async function sendPreview() {
+  if (!link || !stream || sess || !v.videoWidth) return;
+  const f = frameRGBA(720); work.width = f.w; work.height = f.h; wctx.putImageData(new ImageData(f.data, f.w, f.h), 0, 0);
+  const blob = await new Promise(r => work.toBlob(r, 'image/jpeg', 0.6));
+  let disk = null; try { const e = await navigator.storage.estimate(); disk = (e.quota - e.usage) / 1073741824; } catch (e) {}
+  await link.sendFile({ from: 'phone', kind: 'preview', state: 'setup', quad, k: kind, lvl: curLevel, disk, t: 0, img: 0, mb: 0, occ: 0, notes: [] }, blob);
 }
 const nowT = () => startMs ? (Date.now() - startMs) / 1000 : 0;
 const note = (text, w) => { notes.push({ t: nowT(), text, w: !!w }); };
@@ -708,19 +815,8 @@ const status = state => ({ from: 'phone', kind: 'status', state, t: nowT(), img:
 async function sendLive() { if (link && v.videoWidth) await link.sendFile({ from: 'phone', kind: 'live', t: nowT() }, await thumb(await grabJpeg(1280))); }
 async function linkTick() {
   if (!link) return;
-  try {
-    await link.send(status('rec')); lastSent = Date.now();
-    for (const m of await link.poll(pollSince)) {
-      pollSince = m.id;
-      let o; try { o = (await link.open(m)).obj; } catch (e) { continue; }
-      if (o.from !== 'pc' || o.kind !== 'cmd' || seenCmd.has(o.id)) continue;
-      seenCmd.add(o.id); log('PCからの指示: ' + o.cmd);
-      if (o.cmd === 'peek') { await sendLive(); note('映像を送りました'); }
-      if (o.cmd === 'snap') { await commit(await grabJpeg(cfg().side), nowT(), 'PCから'); }
-      if (o.cmd === 'stop') { await stopRec(); return; }
-    }
-    netFail = 0;
-  } catch (e) { if (++netFail === 3) log('PCと連絡できません（通信を確認してください）'); }
+  try { await link.send(status('rec')); lastSent = Date.now(); netFail = 0; }
+  catch (e) { if (++netFail === 3) log('PCと連絡できません（通信を確認してください）'); }
 }
 
 /* ---- 保存 ---- */
@@ -825,7 +921,8 @@ function fitFrame() {
 v.addEventListener('resize', () => { if (sess) return; fitFrame(); loadQuad(); drawQuad(); });
 
 function setCheck(id, st, text) { const li = $(id); li.querySelector('svg').innerHTML = ICON[st]; li.querySelector('span').textContent = text; }
-for (const b of $('kind').querySelectorAll('button')) b.onclick = () => { kind = b.dataset.k; LS.set('lc-kind', kind); for (const x of $('kind').children) x.setAttribute('aria-pressed', String(x === b)); };
+function setKind(k) { kind = k; LS.set('lc-kind', kind); for (const x of $('kind').children) x.setAttribute('aria-pressed', String(x.dataset.k === k)); }
+for (const b of $('kind').querySelectorAll('button')) b.onclick = () => setKind(b.dataset.k);
 for (const x of $('kind').children) x.setAttribute('aria-pressed', String(x.dataset.k === kind));
 
 function startMeter() {
@@ -836,7 +933,7 @@ function startMeter() {
   let peak = 0;
   const loop = () => {
     analyser.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length);
-    peak = Math.max(rms, peak * 0.97); const n = Math.min(6, Math.round(Math.log10(rms * 1000 + 1) * 2.4));
+    peak = Math.max(rms, peak * 0.97); curLevel = peak; const n = Math.min(6, Math.round(Math.log10(rms * 1000 + 1) * 2.4));
     bars.forEach((b, i) => b.style.background = i < n ? '#6FD08C' : '#3A4A40');
     setCheck('ckMic', peak > 0.004 ? 'ok' : 'wait', peak > 0.004 ? 'マイクの音が入っている' : 'マイクの音を待っています');
     meterRaf = requestAnimationFrame(loop);
@@ -855,7 +952,7 @@ async function checkDisk() {
   catch (e) { setCheck('ckDisk', 'wait', '空き容量を確認できません'); }
 }
 
-async function prepare() {
+async function prepare(remote) {
   if (typeof lamejs === 'undefined') { $('homeWarn').textContent = 'mp3変換の部品を読み込めていません。通信を確認して、ページを再読み込みしてください。'; return; }
   actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
   const src = $('cSrc').value;
@@ -870,15 +967,30 @@ async function prepare() {
   v.srcObject = stream; await v.play();
   show('setup'); $('homeWarn').textContent = '';
   fitFrame(); loadQuad(); drawQuad(); startMeter(); checkPc(); checkDisk();
+  await lockScreen();
+  if (link) { clearInterval(setupTimer); setupTimer = setInterval(() => sendPreview().catch(() => {}), 8000); setTimeout(() => sendPreview().catch(() => {}), 1500); }
+  if (remote) {
+    $('stTime').textContent = '準備中'; $('stImg').textContent = ''; $('stPc').textContent = 'PC ✓';
+    $('stMid').textContent = 'PCで操作できます（shuunnichi.github.io/lecture-cam/#watch）。タップするとこの画面で操作します'; $('stMid').className = 'mid';
+    $('stealth').hidden = false;
+  }
 }
-function cancelSetup() { stopMeter(); stream?.getTracks().forEach(t => t.stop()); stream = null; show('home'); renderSessions(); }
-$('bPrepare').onclick = prepare;
+function cancelSetup() {
+  clearInterval(setupTimer); stopMeter(); stream?.getTracks().forEach(t => t.stop()); stream = null;
+  try { wake?.release(); } catch (e) {}
+  $('stealth').hidden = true;
+  if (link) link.send({ from: 'phone', kind: 'status', state: 'stopped', t: 0, img: 0, mb: 0, occ: 0, lvl: null, notes: [{ t: 0, text: '準備をやめました' }] }).catch(() => {});
+  show('home'); renderSessions();
+}
+$('bPrepare').onclick = () => prepare(false);
+$('bRemote').onclick = () => prepare(true);
 $('bCancel').onclick = cancelSetup;
 
 /* ================= 記録 ================= */
 async function startRec() {
+  if (sess || !stream) return;
   const c = cfg();
-  stopMeter(); saveQuad();
+  clearInterval(setupTimer); stopMeter(); saveQuad();
   try { await navigator.storage?.persist?.(); } catch (e) {}
   const d = new Date(), id = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0');
   sess = { id, start: d.toISOString(), kind, corrected: !isDefaultQuad(quad), dur: 0 };
@@ -891,9 +1003,10 @@ async function startRec() {
   else log('音声がありません（タブ共有で「音声を共有」をオンにしてください）');
   timer = setInterval(tick, c.int * 1000);
   clearInterval(statsTimer); statsTimer = setInterval(updateStats, 1000);
-  if (link) { pollSince = Math.floor(startMs / 1000); seenCmd = new Set(); note('記録を開始'); linkTimer = setInterval(linkTick, 20000); setTimeout(linkTick, 1500); setTimeout(() => sendLive().catch(() => {}), 6000); }
+  if (link) { note('記録を開始'); linkTimer = setInterval(linkTick, 20000); setTimeout(linkTick, 1500); setTimeout(() => sendLive().catch(() => {}), 6000); }
   await lockScreen();
   $('warn').textContent = ''; hideBanner(); renderLast(); $('lastImg').removeAttribute('src'); $('lastCap').textContent = 'まだ保存していません';
+  $('stMid').textContent = '画面をタップすると操作を表示します'; $('stMid').className = 'mid'; updateStats();
   $('stealth').hidden = false; $('ctrl').hidden = true;
   log(`開始（${kind} / 音声 mp3 ${c.kbps}kbps / 映像 ${v.videoWidth}×${v.videoHeight} / 斜め補正 ${sess.corrected ? 'あり' : 'なし'}）`);
 }
@@ -917,7 +1030,7 @@ $('bStart').onclick = startRec;
 /* 記録中の画面の切り替え */
 let ctrlTimer;
 const showCtrl = () => { $('ctrl').hidden = false; updateStats(); clearTimeout(ctrlTimer); ctrlTimer = setTimeout(() => { if (sess) $('ctrl').hidden = true; }, 15000); };
-$('stealth').onclick = showCtrl;
+$('stealth').onclick = () => { if (sess) showCtrl(); else $('stealth').hidden = true; };
 $('ctrl').addEventListener('pointerdown', () => { clearTimeout(ctrlTimer); ctrlTimer = setTimeout(() => { if (sess) $('ctrl').hidden = true; }, 15000); });
 $('bDim').onclick = () => { $('ctrl').hidden = true; };
 $('bSnap').onclick = async () => { await commit(await grabJpeg(cfg().side), nowT(), '手動'); };

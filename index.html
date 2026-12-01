@@ -156,7 +156,7 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
 
 <!-- ===================== スマホ：ホーム ===================== -->
 <main id="home" hidden>
-  <div style="display:flex;justify-content:space-between;align-items:baseline"><h1>板書レコーダー</h1><a href="#watch" style="font-size:13px">PCで見る画面 →</a></div>
+  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>板書レコーダー</h1><span style="font-size:13px"><a href="#watch">PCで見る画面</a>・<a href="#transcribe">文字起こし（PC）</a></span></div>
   <button class="btn main" id="bRemote"><span class="recdot"></span>PCから操作する</button>
   <p class="note" id="remoteNote">スマホを置いてこのボタンを押すと、四隅の調整・開始・停止をPCでできます。</p>
   <button class="btn" id="bPrepare">スマホで準備する</button>
@@ -176,6 +176,8 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
     <label>強制保存の間隔（分）<input type="number" id="cForce" value="10" min="1" max="60"></label>
     <label>画像の長辺（px）<input type="number" id="cSide" value="1280" min="640" max="1920"></label>
     <label>音声ビットレート（mp3, kbps）<input type="number" id="cKbps" value="32" min="16" max="64"></label>
+    <label>ノイズ抑制（遠くの声が小さくなることがあります）<input type="checkbox" id="cNs" style="width:20px;height:20px"></label>
+    <label>録音の音量<select id="cGain"><option value="1">そのまま</option><option value="2">2倍</option><option value="4">4倍</option></select></label>
     <label>保存する画像の回転<select id="cRot"><option value="0">回転しない</option><option value="90">右に90°</option><option value="270">左に90°</option><option value="180">180°</option></select></label>
     <p class="note" style="padding-top:6px">横持ちで撮るときは「画面縦向きのロック」を切ってください。ロックしたまま撮ると画像が縦になるので、そのときは回転を選んでください。</p>
   </details>
@@ -188,6 +190,7 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
     <div class="frame" id="frame">
       <video id="v" playsinline muted></video>
       <svg id="quad" aria-label="黒板の四隅。丸をドラッグして合わせます">
+        <g id="maskG"></g>
         <polygon id="qpoly" fill="rgba(111,208,140,.08)" stroke="#6FD08C" stroke-width="2" stroke-dasharray="7 5"></polygon>
       </svg>
     </div>
@@ -279,12 +282,41 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
   </div>
 </div>
 
+<!-- ===================== PC：文字起こしとAI用まとめ ===================== -->
+<div id="trans" hidden>
+  <div class="whead"><div class="in"><b style="font-size:16px">文字起こしとAI用まとめ</b><a href="#watch" style="margin-left:auto;font-size:13px">見守り画面へ</a></div></div>
+  <div class="wmain">
+    <section>
+      <h1>音声を文字にして、板書の一覧と1つのtxtにまとめます</h1>
+      <p class="note">スマホの「まとめて保存」で保存した <b>mp3</b> と <b>index.txt</b> を下に入れてください（板書の画像も入れると、ファイル名から時刻を読み取ります）。処理はこのPCのブラウザの中だけで行い、音声はどこにも送りません。</p>
+      <label class="hintcard" id="tDrop" style="display:block;cursor:pointer;border:2px dashed var(--line)">
+        <input type="file" id="tFiles" multiple accept="audio/*,.mp3,.m4a,.txt,image/jpeg" style="display:none">
+        ここにファイルをドラッグするか、クリックして選ぶ<br><span class="note" id="tPicked">まだ選んでいません</span>
+      </label>
+      <div class="wrow">
+        <select id="tModel"><option value="onnx-community/whisper-small">精度重視（small・初回は約250MBダウンロード）</option><option value="onnx-community/whisper-base">軽さ重視（base・約80MB）</option></select>
+        <button class="btn main" id="tRun" style="width:auto;padding:0 22px">文字起こしを開始</button>
+      </div>
+      <div style="height:8px;background:var(--field);border-radius:4px;overflow:hidden"><div id="tBar" style="height:100%;width:0;background:var(--acc)"></div></div>
+      <p class="note" id="tStatus">待機中</p>
+      <textarea id="tOut" readonly style="width:100%;min-height:340px;background:#000;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px;font:14px/1.6 inherit"></textarea>
+      <div class="wrow"><button class="btn small" id="tCopy">コピー</button><button class="btn small" id="tSave">txtで保存</button></div>
+    </section>
+    <aside>
+      <div class="card"><h2>使い方のコツ</h2>
+        <p class="note">・90分の授業で、数十分かかることがあります（PCの性能しだい）。途中でこのタブを閉じないでください。<br>・自動の文字起こしなので、専門用語や数式の読み上げは間違えることがあります。<br>・できたtxtと板書の画像をAIに渡して、「この授業をまとめて」と頼んでください。</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
 <!-- ===================== PCで見守る ===================== -->
 <div id="watch" hidden>
   <header class="whead" id="wHead"><div class="in">
     <div class="pill" id="wPill"><i></i><span id="wState">スマホを待っています</span></div>
     <span class="age" id="wAge"></span>
     <div class="acts">
+      <a href="#transcribe" class="btn small" style="display:inline-flex;align-items:center;text-decoration:none">文字起こし</a>
       <button class="btn small" id="wPeek">今の映像を確認</button>
       <button class="btn small" id="wSnap">今の板書を保存</button>
       <button class="btn small stop" id="wStop" style="width:auto"><span>停止…</span></button>
@@ -295,7 +327,7 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>スマホの準備</h1><span class="note" id="wPrevCap">映像を待っています</span></div>
       <div class="pframe" id="wPframe">
         <img id="wPrev" alt="スマホのカメラ映像" draggable="false">
-        <svg id="wQuad" aria-label="黒板の四隅。丸をドラッグして合わせます"><polygon id="wQpoly" fill="rgba(111,208,140,.1)" stroke="#6FD08C" stroke-width="2" stroke-dasharray="7 5"></polygon></svg>
+        <svg id="wQuad" aria-label="黒板の四隅。丸をドラッグして合わせます"><g id="wMaskG" style="pointer-events:none"></g><polygon id="wQpoly" fill="rgba(111,208,140,.1)" stroke="#6FD08C" stroke-width="2" stroke-dasharray="7 5" style="pointer-events:none"></polygon></svg>
         <div class="wait" id="wPrevWait">スマホの映像を待っています…</div>
       </div>
       <p class="note">緑の丸をドラッグして黒板の四隅に合わせてください（合わせなくても記録できます）。斜めの分は、保存するときに正面から見た形に直します。映像は約12秒ごとに更新されます。</p>
@@ -303,6 +335,11 @@ details label{display:flex;justify-content:space-between;align-items:center;gap:
         <div class="seg" id="wKind" role="group" aria-label="写すもの"><button data-k="auto" aria-pressed="true">自動</button><button data-k="board" aria-pressed="false">黒板・白板</button><button data-k="screen" aria-pressed="false">画面</button></div>
         <button class="btn small" id="wRefresh">映像を更新</button>
         <button class="btn small" id="wQReset">四隅をリセット</button>
+      </div>
+      <div class="wrow">
+        <button class="btn small" id="wMaskMode" aria-pressed="false">隠す範囲を描く</button>
+        <button class="btn small" id="wMaskClear">隠す範囲を消す</button>
+        <span class="note">前の席の人など、黒板の手前にずっとあるものを四角で囲むと、そこは判定に使いません。</span>
       </div>
       <div class="wrow" id="wChecks" style="font-size:13px;color:var(--sub)"></div>
       <button class="btn main big" id="wStart"><span class="recdot"></span>記録を開始</button>
@@ -373,7 +410,7 @@ function compareInk(a, b) {
 function occlusion(g, med) { let c = 0; for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - med[i]) > 30) c++; return c / g.length; }
 
 class BoardDetector {
-  constructor(cfg) { this.cfg = cfg; this.buf = []; this.cur = null; this.prevInk = null; this.lastCommitT = 0; this.lastSaved = null; }
+  constructor(cfg) { this.cfg = cfg; this.buf = []; this.cur = null; this.prevInk = null; this.lastCommitT = 0; this.lastSaved = null; this.eraseHits = 0; }
   fresh() { return !this.lastSaved || compareInk(this.lastSaved, this.cur.ink).add > 0.05; }
   step(g, w, h, t) {
     const cfg = this.cfg, act = { capture: false, commit: false, moved: false, reason: '' };
@@ -387,7 +424,10 @@ class BoardDetector {
     if (!stable) return act;
     if (!this.cur) { if (ink.count > 30) { this.cur = { ink, t }; act.capture = true; act.reason = '初回'; } return act; }
     const c = compareInk(this.cur.ink, ink);
+    if (c.rem > cfg.erase && ++this.eraseHits < 2) return act;   // 1回だけでは決めない（前の人が少し動いた等の誤判定を防ぐ）
+    if (c.rem <= cfg.erase) this.eraseHits = 0;
     if (c.rem > cfg.erase) {
+      this.eraseHits = 0;
       act.reason = cfg.screen ? '画面が切り替わった' : `消去を検出（${Math.round(c.rem * 100)}%消えた）`;
       if (!cfg.screen && c.add > 0.4) act.moved = true;      // 大きく消えて同時に大きく増えた → スマホが動いた可能性
       if (this.fresh()) { act.commit = true; this.lastSaved = this.cur.ink; } else act.reason += '・前回と同じなので保存しない';
@@ -511,7 +551,124 @@ const ICON = {
 function route() {
   const isWatch = location.hash === '#watch';
   window.addEventListener('hashchange', () => location.reload());
-  if (isWatch) watch(); else main();
+  if (location.hash === '#transcribe') transcribe(); else if (isWatch) watch(); else main();
+}
+
+/* ================================================================
+   PC：文字起こし（Whisperをブラウザ内で実行）と、AIに渡す用のtxt
+   ================================================================ */
+const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6';
+const WORKER_SRC = `
+import { pipeline, env } from '${TJS}';
+env.allowLocalModels = false;
+let asr = null;
+self.onmessage = async (e) => {
+  const d = e.data;
+  if (d.type === 'load') {
+    const tries = d.webgpu ? [['webgpu', { encoder_model: 'fp32', decoder_model_merged: 'q4' }], ['wasm', 'q8']] : [['wasm', 'q8']];
+    for (const [device, dtype] of tries) {
+      try {
+        asr = await pipeline('automatic-speech-recognition', d.model, { device, dtype, progress_callback: p => self.postMessage({ type: 'dl', p }) });
+        self.postMessage({ type: 'loaded', device }); return;
+      } catch (err) { self.postMessage({ type: 'warn', msg: device + ': ' + (err && err.message || err) }); }
+    }
+    self.postMessage({ type: 'error', msg: 'モデルを読み込めませんでした' });
+  }
+  if (d.type === 'run') {
+    try { const out = await asr(d.audio, { language: 'japanese', task: 'transcribe' }); self.postMessage({ type: 'chunk', i: d.i, text: out.text }); }
+    catch (err) { self.postMessage({ type: 'error', msg: String(err && err.message || err) }); }
+  }
+};`;
+const HALLU = /^(ご視聴ありがとうございました|ありがとうございました|字幕|おやすみなさい|お疲れ様でした)[。！!]*$/;
+function boardTimes(files, indexText) {        // 板書のファイル名と時刻を集める
+  const list = new Map();
+  for (const line of (indexText || '').split('\n')) {
+    const m = line.match(/^(?:(\d+):)?(\d+):(\d{2})\t(.+\.jpg)\s*$/);
+    if (m) list.set(m[4], (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]));
+  }
+  for (const f of files) {
+    const m = f.name.match(/board_(\d{2})h(\d{2})m(\d{2})s\.jpg$/);
+    if (m && !list.has(f.name)) list.set(f.name, (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]));
+  }
+  return [...list].map(([name, t]) => ({ name, t })).sort((a, b) => a.t - b.t);
+}
+function buildDoc(segs, boards, title) {
+  const items = [...segs.map(s => ({ t: s.t, line: `[${fmtT(s.t)}] ${s.text}` })), ...boards.map(b => ({ t: b.t + 0.001, line: `[${fmtT(b.t)}] ＜板書の写真：${b.name}＞（この時刻までに書かれていた黒板）` }))].sort((a, b) => a.t - b.t);
+  return `# ${title || '授業の記録'}（AIに渡す用）\n` +
+    `以下は授業の音声を自動で文字起こししたもの（聞き間違いを含みます）と、黒板の写真がいつ保存されたかの一覧です。\n` +
+    `写真は別に添付します。＜板書の写真＞の行は、その時刻に保存された写真のファイル名です。\n` +
+    `式や専門用語は写真のほうを正としてください。\n\n` + items.map(i => i.line).join('\n') + '\n';
+}
+function transcribe() {
+  const $ = id => document.getElementById(id);
+  $('trans').hidden = false; document.title = '文字起こし｜板書レコーダー';
+  let files = [];
+  const pick = list => {
+    files = [...list];
+    const a = files.find(f => /audio|\.mp3$|\.m4a$/i.test(f.type + f.name)), i = files.find(f => /index\.txt$/i.test(f.name)), n = files.filter(f => /\.jpg$/i.test(f.name)).length;
+    $('tPicked').textContent = `音声：${a ? a.name : 'なし'} ／ index.txt：${i ? 'あり' : 'なし'} ／ 板書の画像：${n}枚`;
+  };
+  $('tFiles').onchange = e => pick(e.target.files);
+  const dz = $('tDrop');
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--acc)'; });
+  dz.addEventListener('dragleave', () => { dz.style.borderColor = ''; });
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.style.borderColor = ''; pick(e.dataTransfer.files); });
+  const status = t => { $('tStatus').textContent = t; };
+  let doc = '', baseName = 'lecture';
+  $('tCopy').onclick = async () => { try { await navigator.clipboard.writeText($('tOut').value); status('コピーしました'); } catch (e) { $('tOut').select(); status('コピーできなかったので、文字を選択しました。Ctrl+Cでコピーしてください'); } };
+  $('tSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('tOut').value], { type: 'text/plain' })); a.download = baseName + '_AI用まとめ.txt'; a.click(); };
+  $('tRun').onclick = async () => {
+    const audioFile = files.find(f => /audio|\.mp3$|\.m4a$/i.test(f.type + f.name));
+    if (!audioFile) { status('mp3（音声）を選んでください'); return; }
+    const idxFile = files.find(f => /index\.txt$/i.test(f.name));
+    const indexText = idxFile ? await idxFile.text() : '';
+    const boards = boardTimes(files, indexText);
+    const title = (indexText.split('\n')[0] || '').replace(/^板書レコーダーの記録\s*/, '授業の記録 ');
+    baseName = audioFile.name.replace(/_audio\.mp3$|\.[a-z0-9]+$/i, '');
+    $('tRun').disabled = true; $('tBar').style.width = '0';
+    try {
+      status('音声を読み込んでいます…');
+      const ac = new AudioContext({ sampleRate: 16000 });
+      const buf = await ac.decodeAudioData(await audioFile.arrayBuffer()); ac.close();
+      const pcm = buf.getChannelData(0), SR = 16000, CH = 28 * SR, n = Math.ceil(pcm.length / CH);
+      status(`音声 ${fmtT(pcm.length / SR)}。文字起こしの部品を準備しています（初回はダウンロードに時間がかかります）…`);
+      const worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+      const segs = [];
+      await new Promise((resolve, reject) => {
+        let i = 0, t0 = 0;
+        const next = () => {
+          while (i < n) {
+            const a = pcm.slice(i * CH, Math.min(pcm.length, (i + 1) * CH));
+            let sq = 0; for (let k = 0; k < a.length; k += 4) sq += a[k] * a[k];
+            if (Math.sqrt(sq / (a.length / 4)) > 0.003) { worker.postMessage({ type: 'run', audio: a, i }, [a.buffer]); return; }
+            i++;                                          // ほぼ無音の区間は飛ばす（無音だと架空の文が出やすいため）
+          }
+          resolve();
+        };
+        worker.onmessage = e => {
+          const d = e.data;
+          if (d.type === 'dl' && d.p.status === 'progress' && d.p.total) status(`部品をダウンロード中 ${d.p.file || ''} ${Math.round(d.p.progress || 0)}%`);
+          if (d.type === 'warn') console.warn(d.msg);
+          if (d.type === 'loaded') { status(`文字起こし中…（${d.device === 'webgpu' ? 'GPU' : 'CPU'}で処理）`); t0 = performance.now(); next(); }
+          if (d.type === 'chunk') {
+            const text = d.text.trim();
+            if (text && !HALLU.test(text)) segs.push({ t: d.i * 28, text });
+            i = d.i + 1; $('tBar').style.width = (i / n * 100) + '%';
+            const el = (performance.now() - t0) / 1000, left = el / i * (n - i);
+            status(`文字起こし中… ${fmtT(i * 28)} / ${fmtT(pcm.length / SR)}（残り約${Math.ceil(left / 60)}分）`);
+            doc = buildDoc(segs, boards, title); $('tOut').value = doc; next();
+          }
+          if (d.type === 'error') reject(new Error(d.msg));
+        };
+        worker.onerror = e => reject(new Error(e.message || '文字起こしの部品でエラーが起きました'));
+        worker.postMessage({ type: 'load', model: $('tModel').value, webgpu: !!navigator.gpu });
+      });
+      worker.terminate();
+      doc = buildDoc(segs, boards, title); $('tOut').value = doc; $('tBar').style.width = '100%';
+      status(`できました（${segs.length}区間・板書${boards.length}枚）。「txtで保存」して、板書の画像と一緒にAIに渡してください。`);
+    } catch (e) { status('うまくいきませんでした：' + e.message); }
+    $('tRun').disabled = false;
+  };
 }
 
 /* ================================================================
@@ -531,7 +688,7 @@ async function watch() {
 
   const link = await makeLink(secret);
   let last = null, lastAt = 0, seen = false, boards = [], warnUntil = 0, warnText = '', shownAt = 0;
-  let pQuad = [[0, 0], [1, 0], [1, 1], [0, 1]], pEditAt = 0, prevAt = 0;
+  let pQuad = [[0, 0], [1, 0], [1, 1], [0, 1]], pEditAt = 0, prevAt = 0, pMask = [], maskAt = 0, maskMode = false;
   const isSetup = () => last && (last.state === 'setup' || last.state === 'ready') && (Date.now() - lastAt) / 1000 < 70;
   const clock = ms => new Date(ms).toTimeString().slice(0, 5);
   function addEv(t, text, w) {
@@ -556,7 +713,7 @@ async function watch() {
       else if (age > 70) { state = 'bad'; label = '連絡が途切れています'; }
       else { state = 'ok'; label = '記録中 ' + fmtT(last.t + age); }
       $('wOcc').textContent = Math.round(last.occ * 100) + '%'; $('wSize').textContent = last.mb.toFixed(1) + 'MB';
-      $('wImg').textContent = last.img + '枚'; $('wAud').textContent = last.lvl == null ? '-' : last.lvl > 0.02 ? '良好' : last.lvl > 0.004 ? '小さい' : 'ほぼ無音';
+      $('wImg').textContent = last.img + '枚'; $('wAud').textContent = last.lvl == null ? '-' : (() => { const db = Math.round(20 * Math.log10(Math.max(last.lvl, 1e-5))); return `${db}dB ${db > -35 ? '良好' : db > -50 ? '小さめ' : 'ほぼ無音'}`; })();
       $('wAge').textContent = `最後の連絡 ${Math.round(age)}秒前（${clock(lastAt)}）` + (state === 'bad' ? '・画面ロックやアプリの切り替えで止まった可能性があります' : '');
     }
     $('wHint').hidden = !!(last && last.state === 'rec' && age < 70);
@@ -585,8 +742,9 @@ async function watch() {
         im.onload = () => { $('wPframe').style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`; drawPQuad(); };
         $('wPrevWait').hidden = true;
         if (Date.now() - pEditAt > 10000 && Array.isArray(obj.quad)) { pQuad = obj.quad.map(p => p.slice()); }
+        if (Date.now() - maskAt > 10000 && Array.isArray(obj.mask)) { pMask = obj.mask.map(r => r.slice()); }
         for (const b of $('wKind').children) b.setAttribute('aria-pressed', String(b.dataset.k === obj.k));
-        const c = []; c.push(obj.lvl == null ? 'マイク：-' : obj.lvl > 0.004 ? 'マイク：音が入っている' : 'マイク：音が小さい');
+        const c = []; c.push(obj.lvl == null ? 'マイク：-' : `マイク：${Math.round(20 * Math.log10(Math.max(obj.lvl, 1e-5)))}dB`);
         if (obj.disk != null) c.push(`空き容量：約${obj.disk.toFixed(1)}GB`);
         $('wChecks').textContent = c.join('　'); drawPQuad();
       }
@@ -631,7 +789,7 @@ async function watch() {
     const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); dot.setAttribute('r', 9); dot.setAttribute('fill', '#0D0F0E'); dot.setAttribute('stroke', '#6FD08C'); dot.setAttribute('stroke-width', 3);
     g.append(hit, dot); g.style.cursor = 'grab'; qs.append(g); hs.push(g);
     g.addEventListener('pointerdown', e => {
-      e.preventDefault(); g.setPointerCapture(e.pointerId); pEditAt = Date.now();
+      e.preventDefault(); e.stopPropagation(); g.setPointerCapture(e.pointerId); pEditAt = Date.now();
       const move = ev => { const r = qs.getBoundingClientRect(); pQuad[i] = [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; pEditAt = Date.now(); drawPQuad(); };
       const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); pEditAt = Date.now(); cmd('setQuad', '', { quad: pQuad }); };
       g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
@@ -642,7 +800,23 @@ async function watch() {
     qs.setAttribute('viewBox', `0 0 ${W} ${H}`);
     qp.setAttribute('points', pQuad.map(p => `${p[0] * W},${p[1] * H}`).join(' '));
     hs.forEach((g, i) => g.setAttribute('transform', `translate(${pQuad[i][0] * W},${pQuad[i][1] * H})`));
+    $('wMaskG').innerHTML = pMask.map(([a, b, c2, d]) => `<rect x="${a * W}" y="${b * H}" width="${(c2 - a) * W}" height="${(d - b) * H}" fill="rgba(255,90,95,.3)" stroke="#FF5A5F" stroke-width="1.5"/>`).join('');
   }
+  // 隠す範囲：「隠す範囲を描く」を押してから、映像の上をドラッグして四角を描く
+  $('wMaskMode').onclick = () => { maskMode = !maskMode; $('wMaskMode').setAttribute('aria-pressed', String(maskMode)); $('wMaskMode').textContent = maskMode ? '描き終わったら押す' : '隠す範囲を描く'; qs.style.cursor = maskMode ? 'crosshair' : ''; };
+  $('wMaskClear').onclick = () => { pMask = []; maskAt = Date.now(); drawPQuad(); cmd('setMask', '', { rects: [] }); };
+  qs.addEventListener('pointerdown', e => {
+    if (!maskMode || e.target.closest('g:not(#wMaskG)')) return;
+    e.preventDefault(); qs.setPointerCapture(e.pointerId);
+    const r = qs.getBoundingClientRect(), p0 = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], idx = pMask.length;
+    const clamp = v => Math.min(1, Math.max(0, v));
+    const move = ev => { const p = [clamp((ev.clientX - r.left) / r.width), clamp((ev.clientY - r.top) / r.height)]; pMask[idx] = [Math.min(p0[0], p[0]), Math.min(p0[1], p[1]), Math.max(p0[0], p[0]), Math.max(p0[1], p[1])]; maskAt = Date.now(); drawPQuad(); };
+    const up = () => {
+      qs.removeEventListener('pointermove', move); qs.removeEventListener('pointerup', up); qs.removeEventListener('pointercancel', up);
+      pMask = pMask.filter(m => m && (m[2] - m[0]) > 0.01 && (m[3] - m[1]) > 0.01).slice(-8); maskAt = Date.now(); drawPQuad(); cmd('setMask', '', { rects: pMask });
+    };
+    qs.addEventListener('pointermove', move); qs.addEventListener('pointerup', up); qs.addEventListener('pointercancel', up);
+  });
   new ResizeObserver(drawPQuad).observe($('wPframe'));
   $('wQReset').onclick = () => { pQuad = [[0, 0], [1, 0], [1, 1], [0, 1]]; pEditAt = Date.now(); drawPQuad(); cmd('setQuad', '', { quad: pQuad }); };
   $('wRefresh').onclick = () => cmd('preview', '');
@@ -718,11 +892,16 @@ const grabJpeg = side => { const f = frameRGBA(side); return encodeBoard(f.data,
 
 // 判定用：映像を320px幅の白黒にして、四隅で補正しながら160px幅に縮める
 const sm = document.createElement('canvas'), smx = sm.getContext('2d', { willReadFrequently: true });
+let mask = (() => { try { const m = JSON.parse(LS.get('lc-mask')); return Array.isArray(m) ? m : []; } catch (e) { return []; } })();
 function grabSmall() {
   const W = 320, H = Math.round(320 * v.videoHeight / v.videoWidth);
   sm.width = W; sm.height = H; smx.drawImage(v, 0, 0, W, H);
   const d = smx.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  for (const [x0, y0, x1, y1] of mask) {        // 隠す範囲は一定の灰色で塗りつぶして、判定に使わない
+    const a = Math.floor(x0 * W), b = Math.floor(y0 * H), c2 = Math.ceil(x1 * W), e = Math.ceil(y1 * H);
+    for (let y = Math.max(0, b); y < Math.min(H, e); y++) g.fill(128, y * W + Math.max(0, a), y * W + Math.min(W, c2));
+  }
   const [qw, qh] = quadSize(quad, W, H), w = 160, h = Math.min(160, Math.max(48, Math.round(160 * qh / qw)));
   return { g: warpGray(g, W, H, quad, w, h), w, h };
 }
@@ -748,8 +927,8 @@ function composite() {
 
 /* ---- 音声：16kHzモノラルのmp3にその場で変換 ---- */
 class Mp3Rec {
-  constructor(ctx, stream, kbps, onChunk) {
-    this.onChunk = onChunk; this.parts = []; this.level = 0;
+  constructor(ctx, stream, kbps, onChunk, gain = 1) {
+    this.onChunk = onChunk; this.parts = []; this.level = 0; this.peak = 0; this.gain = gain;
     this.enc = new lamejs.Mp3Encoder(1, 16000, kbps);
     this.ratio = ctx.sampleRate / 16000; this.phase = 0; this.sum = 0; this.cnt = 0;
     this.pcm = new Int16Array(16000); this.n = 0;
@@ -764,7 +943,7 @@ class Mp3Rec {
     let sq = 0;
     for (let i = 0; i < x.length; i++) {
       sq += x[i] * x[i];
-      this.sum += x[i]; this.cnt++; this.phase++;
+      this.sum += x[i] * this.gain; this.cnt++; this.phase++;
       if (this.phase >= this.ratio) {
         const s = Math.max(-1, Math.min(1, this.sum / this.cnt));
         this.pcm[this.n++] = s < 0 ? s * 32768 : s * 32767;
@@ -773,7 +952,9 @@ class Mp3Rec {
       }
     }
     this.level = this.level * 0.8 + Math.sqrt(sq / x.length) * 0.2;
+    this.peak = Math.max(this.peak, this.level * this.gain);
   }
+  takePeak() { const p = this.peak; this.peak = 0; return p; }
   encode() {
     for (let i = 0; i + 1152 <= this.n; i += 1152) { const b = this.enc.encodeBuffer(this.pcm.subarray(i, i + 1152)); if (b.length) this.parts.push(new Uint8Array(b)); }
     const rest = this.n % 1152; this.pcm.copyWithin(0, this.n - rest, this.n); this.n = rest;
@@ -813,6 +994,10 @@ async function onCmd(m) {
     if (o.cmd === 'start' && ready) await startRec();
     if (o.cmd === 'cancel' && ready) cancelSetup();
     if (o.cmd === 'setQuad' && ready && Array.isArray(o.quad) && o.quad.length === 4) { quad = o.quad.map(p => [Math.min(1, Math.max(0, +p[0])), Math.min(1, Math.max(0, +p[1]))]); saveQuad(); drawQuad(); }
+    if (o.cmd === 'setMask' && ready && Array.isArray(o.rects)) {
+      mask = o.rects.slice(0, 8).filter(r => Array.isArray(r) && r.length === 4).map(r => r.map(x => Math.min(1, Math.max(0, +x) || 0)));
+      LS.set('lc-mask', JSON.stringify(mask)); drawQuad();
+    }
     if (o.cmd === 'setKind' && ready && ['auto', 'board', 'screen'].includes(o.k)) setKind(o.k);
   } catch (e) { log('指示の実行に失敗: ' + e.message); }
 }
@@ -823,11 +1008,11 @@ async function sendPreview() {
   const f = frameRGBA(720); work.width = f.w; work.height = f.h; wctx.putImageData(new ImageData(f.data, f.w, f.h), 0, 0);
   const blob = await new Promise(r => work.toBlob(r, 'image/jpeg', 0.6));
   let disk = null; try { const e = await navigator.storage.estimate(); disk = (e.quota - e.usage) / 1073741824; } catch (e) {}
-  await link.sendFile({ from: 'phone', kind: 'preview', state: 'setup', quad, k: kind, lvl: curLevel, disk, t: 0, img: 0, mb: 0, occ: 0, notes: [] }, blob);
+  await link.sendFile({ from: 'phone', kind: 'preview', state: 'setup', quad, mask, k: kind, lvl: curLevel, disk, t: 0, img: 0, mb: 0, occ: 0, notes: [] }, blob);
 }
 const nowT = () => startMs ? (Date.now() - startMs) / 1000 : 0;
 const note = (text, w) => { notes.push({ t: nowT(), text, w: !!w }); };
-const status = state => ({ from: 'phone', kind: 'status', state, t: nowT(), img: imgCount, mb: bytes / 1048576, occ: det?.lastOcc || 0, lvl: rec ? rec.level : null, notes: notes.splice(0) });
+const status = state => ({ from: 'phone', kind: 'status', state, t: nowT(), img: imgCount, mb: bytes / 1048576, occ: det?.lastOcc || 0, lvl: rec ? rec.takePeak() : null, notes: notes.splice(0) });
 async function sendLive() { if (link && v.videoWidth) await link.sendFile({ from: 'phone', kind: 'live', t: nowT() }, await thumb(await grabJpeg(1280))); }
 async function linkTick() {
   if (!link) return;
@@ -919,6 +1104,7 @@ function drawQuad() {
   const r = qsvg.getBoundingClientRect(), W = r.width, H = r.height;
   qsvg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   qpoly.setAttribute('points', quad.map(p => `${p[0] * W},${p[1] * H}`).join(' '));
+  $('maskG').innerHTML = mask.map(([a, b, c2, d]) => `<rect x="${a * W}" y="${b * H}" width="${(c2 - a) * W}" height="${(d - b) * H}" fill="rgba(255,90,95,.3)" stroke="#FF5A5F" stroke-width="1.5"/>`).join('');
   handles.forEach((g, i) => g.setAttribute('transform', `translate(${quad[i][0] * W},${quad[i][1] * H})`));
   setCheck('ckQuad', isDefaultQuad(quad) ? 'wait' : 'ok', isDefaultQuad(quad) ? '四隅を合わせると斜めを補正します（そのままでも可）' : '四隅を合わせた');
   $('quadTag').textContent = isDefaultQuad(quad) ? '黒板の四隅に丸を合わせてください' : '四隅を合わせました';
@@ -977,7 +1163,7 @@ async function prepare(remote) {
       ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: true })
       : await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 5, max: 10 } },
-          audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+          audio: { echoCancellation: false, noiseSuppression: $('cNs').checked, autoGainControl: true } });
   } catch (e) { $('homeWarn').textContent = (src === 'tab' ? '画面を共有できません: ' : 'カメラ・マイクを使えません: ') + e.message; return; }
   if (src === 'tab') stream.getVideoTracks()[0].onended = () => sess ? stopRec() : cancelSetup();
   v.srcObject = stream; await v.play();
@@ -1015,7 +1201,7 @@ async function startRec() {
   det = new BoardDetector(c); startMs = Date.now();
   const sid = sess.id;
   rec = null;
-  if (stream.getAudioTracks().length) rec = new Mp3Rec(actx, new MediaStream(stream.getAudioTracks()), c.kbps, async blob => { await putFile({ sid, name: 'audio.mp3', part: chunkNo++, type: 'audio/mpeg', blob }); bytes += blob.size; });
+  if (stream.getAudioTracks().length) rec = new Mp3Rec(actx, new MediaStream(stream.getAudioTracks()), c.kbps, async blob => { await putFile({ sid, name: 'audio.mp3', part: chunkNo++, type: 'audio/mpeg', blob }); bytes += blob.size; }, +$('cGain').value);
   else log('音声がありません（タブ共有で「音声を共有」をオンにしてください）');
   timer = setInterval(tick, c.int * 1000);
   clearInterval(statsTimer); statsTimer = setInterval(updateStats, 1000);
@@ -1135,6 +1321,11 @@ if (location.hash.startsWith('#pair=')) {
 }
 $('bPair').onclick = () => { const c = $('pairCode').value.replace(/\s/g, '').toLowerCase(); if (c.length < 8) { $('homeWarn').textContent = 'コードが短すぎます。'; return; } LS.set('lc-secret', c); $('pairCode').value = ''; setupLink(); };
 $('bUnpair').onclick = () => { LS.del('lc-secret'); setupLink(); };
+for (const id of ['cErase', 'cForce', 'cSide', 'cKbps', 'cRot', 'cNs', 'cGain']) {   // 細かい設定を覚えておく
+  const el = $(id), k = 'lc-set-' + id, sv = LS.get(k);
+  if (sv !== null) { if (el.type === 'checkbox') el.checked = sv === '1'; else el.value = sv; }
+  el.onchange = () => LS.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
+}
 setupLink();
 if (navigator.mediaDevices?.getDisplayMedia && !/iPhone|iPad|Android/.test(navigator.userAgent)) $('srcRow').hidden = false;
 show('home');
